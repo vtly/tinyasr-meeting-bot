@@ -1,0 +1,20 @@
+{
+  "name": "telemost-tinyasr-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Бот для Яндекс Телемоста: подключается по ссылке, записывает встречу, расшифровывает по спикерам моделью TinyASR и сохраняет разметку в Markdown",
+  "scripts": {
+    "test": "node --test tests/roster.test.mjs tests/join-flow.test.mjs tests/e2e-pipeline.test.mjs",
+    "test:fast": "node --test tests/roster.test.mjs",
+    "sim": "node tests/sim/run-sim.mjs",
+    "doctor": "./bin/telemost-bot doctor"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  },
+  "license": "GPL-3.0-or-later"
+}
