@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8" /><title>Подключение (мок)</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; }
+  .tile { position: relative; width: 180px; height: 100px; background: #202124; display: inline-block; margin: 4px; }
+  .overlay { position: absolute; inset: 0; color: #fff; padding: 4px; }
+  .speaking::after { content: ""; position: absolute; inset: 0; border: 4px solid rgb(29, 204, 102); }
+</style></head>
+<body>
+  <div id="prejoin">
+    <input data-testid="orb-textinput-input" placeholder="Ваше имя" type="text" value="" />
+    <button id="mic" data-testid="initializing-mic-button" disabled>Микрофон</button>
+    <button id="cam" data-testid="initializing-camera-button" disabled>Камера</button>
+    <button id="join" data-testid="enter-conference-button">Подключиться</button>
+  </div>
+  <div id="call-root"></div>
+  <script>
+  (function () {
+    const state = { micMuted: false, camMuted: false };
+    const mic = document.getElementById('mic');
+    const cam = document.getElementById('cam');
+    // Как в настоящем Телемосте: пока идёт проверка устройств, на месте кнопок спиннеры
+    // (initializing-*-button), и только через ~1.2 с появляются кнопки выключения.
+    setTimeout(() => {
+      if (!state.micMuted) {
+        mic.disabled = false;
+        mic.setAttribute('data-testid', 'turn-off-mic-button');
+        mic.title = 'Выключить микрофон';
+      }
+      if (!state.camMuted) {
+        cam.disabled = false;
+        cam.setAttribute('data-testid', 'turn-off-camera-button');
+        cam.title = 'Выключить камеру';
+      }
+    }, 1200);
+    mic.addEventListener('click', () => {
+      state.micMuted = true;
+      mic.setAttribute('data-testid', 'turn-on-mic-button');
+      mic.title = 'Включить микрофон';
+      mic.textContent = 'Включить микрофон';
+    });
+    cam.addEventListener('click', () => {
+      state.camMuted = true;
+      cam.setAttribute('data-testid', 'turn-on-camera-button');
+      cam.title = 'Включить камеру';
+      cam.textContent = 'Включить камеру';
+    });
+    const report = (data) => fetch('/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }).catch(() => {});
+
+    document.getElementById('join').addEventListener('click', async () => {
+      const nameInput = document.querySelector('[data-testid="orb-textinput-input"]');
+      const name = nameInput.value;
+      const prejoinEl = document.getElementById('prejoin');
+      prejoinEl.remove();
+      report({ phase: 'joined', name: name, micMuted: state.micMuted, camMuted: state.camMuted });
+
+      const root = document.getElementById('call-root');
+      const safeName = String(name).replace(/[<>&"]/g, '');
+      root.innerHTML = `
+        <div data-video-root="true">
+          <div>
+            <div class="tile"><video style="transform: scaleX(-1)" muted></video><div class="overlay"><span title="${safeName}">${safeName}</span><svg data-testid="micro-off-icon"></svg></div></div>
+            <div class="tile"><video></video><div class="overlay" id="ov-anna"><span title="Анна Петрова">Анна Петрова</span></div></div>
+            <div class="tile"><video></video><div class="overlay" id="ov-boris"><span title="Boris Ivanov">Boris Ivanov</span></div></div>
+            <div class="tile"><video></video><div class="overlay" id="ov-chen"><span title="Chen Wei">Chen Wei</span></div></div>
+          </div>
+        </div>
+        <div id="toolbar">
+          <div>
+            <button data-testid="share-button">Поделиться</button>
+            <button data-testid="${state.micMuted ? 'turn-on-mic-button' : 'turn-off-mic-button'}">Микрофон</button>
+            <button data-testid="${state.camMuted ? 'turn-on-camera-button' : 'turn-off-camera-button'}">Камера</button>
+          </div>
+          <div><button data-testid="more-popup-alt-button">Ещё</button><div><div><button data-testid="end-call-alt-button">Покинуть</button></div></div></div>
+        </div>`;
+
+      try {
+        const ctx = new AudioContext();
+        await ctx.resume();
+        const participants = [];
+        for (const id of ['anna', 'boris']) {
+          const res = await fetch('/audio/' + id + '.wav');
+          const audio = await ctx.decodeAudioData(await res.arrayBuffer());
+          participants.push({ id: id, audio: audio, dest: ctx.createMediaStreamDestination() });
+        }
+        const pc = new RTCPeerConnection();
+        let t = ctx.currentTime + 1.0;
+        const t0 = t;
+        const plan = [];
+        for (const p of participants) {
+          const start = t, end = t + p.audio.duration;
+          const src = ctx.createBufferSource();
+          src.buffer = p.audio;
+          src.connect(p.dest);
+          setTimeout(() => src.start(), Math.max(0, (start - ctx.currentTime) * 1000));
+          plan.push({ id: p.id, start: start, end: end });
+          t = end + 2.0;
+        }
+        setTimeout(() => {
+          for (const p of participants) {
+            const track = p.dest.stream.getAudioTracks()[0];
+            pc.dispatchEvent(new MediaStreamTrackEvent('track', { track: track, streams: [p.dest.stream] }));
+          }
+        }, Math.max(100, (t0 - ctx.currentTime - 0.4) * 1000));
+        for (const p of plan) {
+          const ov = document.getElementById('ov-' + p.id);
+          setTimeout(() => ov.classList.add('speaking'), Math.max(0, (p.start - ctx.currentTime) * 1000));
+          setTimeout(() => ov.classList.remove('speaking'), Math.max(0, (p.end - ctx.currentTime) * 1000) + 150);
+        }
+        setTimeout(() => {
+          root.innerHTML = '<div>Вы покинули встречу</div><button>Вернуться</button>';
+          report({ phase: 'ended' });
+        }, Math.max(0, (t - ctx.currentTime) * 1000) + 1500);
+      } catch (e) {
+        report({ phase: 'error', error: String((e && e.stack) || e) });
+      }
+    });
+  })();
+  </script>
+</body></html>

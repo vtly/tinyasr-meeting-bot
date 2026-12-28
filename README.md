@@ -1,16 +1,28 @@
-# telemost-tinyasr-bot
+# telemost-bot
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![Node.js 18+](https://img.shields.io/badge/node.js-18%2B-5FA04E.svg?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Rust](https://img.shields.io/badge/rust-1.85%2B-orange.svg?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Windows 10 x64](https://img.shields.io/badge/Windows%2010-x64%20portable-0078D6.svg?logo=windows&logoColor=white)](#быстрый-старт-на-windows-10)
+[![macOS 12+](https://img.shields.io/badge/macOS-12%2B%20universal-000000.svg?logo=apple&logoColor=white)](#быстрый-старт-на-macos)
 [![ASR: TinyASR](https://img.shields.io/badge/ASR-TinyASR-ffcc00.svg)](https://huggingface.co/TelegramMessenger/TinyASR)
 
-Бот для **Яндекс Телемоста**: подключается гостем к встрече по ссылке, записывает звук всех удалённых
-участников, распознаёт речь **по выступающим** моделью [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)
-(квантованная INT4, ~33 МБ на языковой пакет) и сохраняет расшифровку в **Markdown** и JSON.
+**Бот для Яндекс Телемоста на Rust — портативный exe для Windows 10 и приложение для macOS.**
+Подключается гостем к встрече по ссылке, записывает звук участников по отдельным дорожкам,
+распознаёт речь **по выступающим** моделью [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)
+и сохраняет расшифровку в **Markdown** и JSON.
 
-```bash
-./bin/telemost-bot run "https://telemost.yandex.ru/j/12345678901234" --name "Бот-секретарь"
+- **Windows 10 x64:** один исполняемый файл `telemost-bot.exe` (~46 МБ) — консольный бот с интерактивным
+  режимом при запуске двойным кликом.
+- **macOS 12+ (Apple Silicon и Intel):** приложение «Телемост-бот» с графическим окном (SwiftUI), внутри
+  которого то же Rust-ядро; распространяется установочным образом `.dmg`.
+
+- Никаких установок: модели TinyASR (ru/en/uk), VAD, определитель языка и разбиение на абзацы **встроены в exe**.
+- Не нужны Python, Node.js, Playwright, ffmpeg и виртуальные аудиоустройства: браузером (установленным
+  в Windows 10 Microsoft Edge или Google Chrome) бот управляет сам по Chrome DevTools Protocol.
+- Вся обработка локальная: аудио и расшифровки остаются в папке `sessions/` рядом с ботом.
+
+```bat
+telemost-bot.exe run "https://telemost.yandex.ru/j/12345678901234" --name "Бот-секретарь"
 ```
 
 Пример результата — [`examples/example-transcript.md`](examples/example-transcript.md).
@@ -20,14 +32,14 @@
 ## Содержание
 
 - [Возможности](#возможности)
-- [Как это работает](#как-это-работает)
-- [Требования](#требования)
-- [Установка](#установка)
-- [Быстрый старт](#быстрый-старт)
+- [Быстрый старт на Windows 10](#быстрый-старт-на-windows-10)
+- [Быстрый старт на macOS](#быстрый-старт-на-macos)
 - [Использование](#использование)
 - [Результат](#результат)
+- [Как это работает](#как-это-работает)
 - [Как определяются спикеры](#как-определяются-спикеры)
 - [Языки и модели](#языки-и-модели)
+- [Сборка из исходников](#сборка-из-исходников)
 - [Тестирование](#тестирование)
 - [Структура проекта](#структура-проекта)
 - [Частые проблемы](#частые-проблемы)
@@ -36,131 +48,94 @@
 
 ## Возможности
 
-- **Подключение по ссылке** — Playwright + Chromium, вход гостем: имя бота, обработка онбординг-попапов,
-  «Продолжить в браузере», зала ожидания и экрана завершения встречи. Бот дожидается инициализации кнопок
-  устройств, выключает микрофон и камеру до входа и **не подключается**, если выключение микрофона не
-  подтвердилось (чтобы не отправить в встречу лишний звук).
+- **Портативность.** Windows: `telemost-bot.exe` + встроенные модели — ничего не устанавливается и не пишется
+  в реестр. macOS: self-contained `.app` в `.dmg` (drag-and-drop в «Программы») с графическим интерфейсом.
+- **Подключение по ссылке** — вход гостем: имя бота, обработка онбординг-попапов, «Продолжить в браузере»,
+  зала ожидания и экрана завершения встречи. Бот дожидается инициализации кнопок устройств, выключает
+  микрофон и камеру до входа и **не подключается**, если выключение микрофона не подтвердилось.
 - **Запись без внешних инструментов** — перехват `RTCPeerConnection` и съём звука **каждой входящей
-  аудиодорожки отдельно** через WebAudio (16 кГц, моно, Int16 PCM). ffmpeg и виртуальные аудиоустройства
-  (BlackHole/PulseAudio) не нужны.
+  аудиодорожки отдельно** через WebAudio (16 кГц, моно, Int16 PCM): каналы участников не смешиваются.
 - **Разделение по выступающим** — отдельная дорожка на участника + сопоставление с индикатором говорящего
-  в интерфейсе; запасной режим для общей (смешанной) дорожки.
-- **Распознавание TinyASR** — полный контекст, `beam=4`, пунктуация, разбиение на абзацы (`tinypar`);
-  язык определяется автоматически по звуку (`tinylid`) или задаётся вручную.
+  в интерфейсе; запасной режим для общей (смешанной) дорожки; тихие служебные дорожки не считаются спикерами.
+- **Распознавание TinyASR** — полный контекст, `beam=4`, пунктуация, абзацы (`tinypar`); язык определяется
+  автоматически по звуку (`tinylid`) или задаётся вручную.
 - **Понятный результат** — `transcript.md` (таблица с метаданными, реплики `[ЧЧ:ММ] Спикер:`, технические
   детали), `transcript.json`, аудио `audio/mix.wav` и `audio/t1.wav`, `t2.wav`, … по дорожкам.
-- **Устойчивость к сбоям** — всё пишется на диск синхронно по ходу встречи; `Ctrl+C` штатно останавливает
-  запись и расшифровывает уже записанное; оборванную сессию можно расшифровать позже командой `transcribe`.
+- **Устойчивость** — всё пишется на диск синхронно по ходу встречи; `Ctrl+C` штатно останавливает запись
+  и расшифровывает уже записанное; сохранённую сессию можно расшифровать позже командой `transcribe`.
 
-## Как это работает
+## Быстрый старт на Windows 10
 
-```
-┌───────────────────────────── Chromium (Playwright, headless) ─────────────────────────────┐
-│ telemost.yandex.ru/j/<id>                                                                 │
-│  ├─ bot/join.mjs: онбординг → «Продолжить в браузере» → экран подключения (iframe         │
-│  │   /private-join/…): имя, выключить микрофон/камеру, «Подключиться» → наблюдение        │
-│  └─ bot/capture-init.js (внедряется в каждый фрейм до скриптов страницы):                  │
-│       • обёртка RTCPeerConnection → на каждую входящую аудиодорожку свой граф WebAudio     │
-│         (16 кГц, кадры 4096 сэмплов = 256 мс): PCM + RMS → window.__tmBotOnAudio           │
-│       • чтение DOM звонка (плитки, зелёная рамка говорящего) → window.__tmBotOnEvent       │
-└───────────────────────────────────────┬────────────────────────────────────────────────────┘
-                                        │ exposeFunction (base64 PCM, JSON событий)
-                                        ▼
-             bot/lib/recorder.mjs: sessions/<дата>_<id>/ { meta.json, events.jsonl,
-             audio/t1.pcm, t1.rms.jsonl, tracks.jsonl, … }  — синхронная запись на диск
-                                        │
-                                        ▼  ./bin/telemost-bot transcribe <сессия>
-             python/telemost_bot:
-               session.py  — чтение сессии, таймлайн дорожек, WAV (mix.wav, t1.wav, …)
-               diarize.py  — дорожка ↔ имя спикера (голосование по подсветке говорящего),
-                             режим «mixed» — атрибуция фрагментов по интервалам говорящего
-               tinyasr.py  — ctypes-обёртка C ABI libtinyasr (tinyasr_file_*, tinylid_*)
-               pipeline.py — язык (auto/вручную) → распознавание → реплики → transcript.md/.json
-```
+1. Скачайте `telemost-bot-windows-x64.zip` из раздела **Releases** (или из артефактов сборки GitHub Actions)
+   и распакуйте в любую папку, например `C:\Tools\telemost-bot\`.
+2. Запустите **`telemost-bot.exe`** двойным кликом — бот спросит ссылку на встречу и имя бота.
+   Либо из командной строки в этой папке:
 
-Особенности реализации:
-
-- **Аудио берётся из самих дорожек WebRTC** (`track`-события `RTCPeerConnection` → `MediaStreamAudioSourceNode`),
-  а не из системного вывода — каналы участников не смешиваются, запись не зависит от ОС и звуковых устройств.
-- **`AudioContext` создаётся сразу с частотой 16 кГц** — Chromium сам ресемплит 48 кГц → 16 кГц.
-- **События интерфейса** читаются только по `data-testid` и структуре (плитки `[data-video-root="true"] video`,
-  имя в `span[title]`, рамка говорящего в `::after` оверлея цвета `rgb(29, 204, 102)`, панель звонка с
-  `end-call-alt-button` / `share-button` / `turn-*-camera-button`), без локализованных подписей и
-  сгенерированных CSS-классов.
-- **TinyASR** используется как официальная Rust-библиотека с C ABI: `scripts/build_tinyasr.sh` собирает
-  `libtinyasr.dylib` / `libtinyasr.so` в `vendor/`, Python вызывает её через `ctypes` — модель не переписана
-  на Python, используются оригинальные файлы моделей с Hugging Face.
-
-## Требования
-
-- macOS или Linux (на Windows не проверялось; нужен `bash`).
-- Python 3.9+ (проверено на 3.9.6), Node.js 18+ (проверено на 24).
-- Rust / cargo — только для сборки `libtinyasr` ([rustup.rs](https://rustup.rs)).
-- ~500 МБ на диске: Chromium Playwright (~170 МБ), модели (~43 МБ), сборка Rust.
-
-## Установка
-
-```bash
-git clone https://github.com/<username>/telemost-tinyasr-bot.git
-cd telemost-tinyasr-bot
-./scripts/setup.sh              # пакет по умолчанию en-ru-uk (ru, en, uk)
-# или с другими языковыми пакетами TinyASR:
-./scripts/setup.sh en-ru-uk fr-de
-```
-
-`scripts/setup.sh` выполняет пять шагов (их можно запускать по отдельности):
-
-1. `.venv` + `numpy`, `pytest`;
-2. `npm install` и `npx playwright install chromium`;
-3. `scripts/download_models.sh [пак …]` — скачивает с Hugging Face `silero_vad.onnx`, `tinypar.tpar`,
-   `tinylid.bin` и `<пак>.tzf` в `models/` и распаковывает;
-4. `scripts/build_tinyasr.sh` — клонирует исходники [tinyasr](https://github.com/dkaraush/tinyasr) в
-   `vendor/tinyasr` (sparse checkout `src/`, `include/`), добавляет `cdylib` в `Cargo.toml` и собирает
-   `cargo build --release --features c-api` → `vendor/libtinyasr.dylib` (на Linux — `.so`);
-5. `./bin/telemost-bot doctor` — проверка окружения.
-
-Минимальные альтернативы ручному запуску:
-
-```bash
-python3 -m venv .venv && .venv/bin/pip install -r python/requirements.txt
-npm install && npx playwright install chromium
-./scripts/download_models.sh && ./scripts/build_tinyasr.sh
-```
-
-## Быстрый старт
-
-1. Установите окружение (`./scripts/setup.sh`).
-2. Отправьте бота на встречу:
-
-   ```bash
-   ./bin/telemost-bot run "https://telemost.yandex.ru/j/12345678901234"
+   ```bat
+   telemost-bot.exe run "https://telemost.yandex.ru/j/12345678901234" --name "Бот-секретарь"
    ```
 
-3. Бот напишет в лог, что подключился и идёт запись. Говорите как обычно. Когда встреча завершится (или вы
-   нажмёте `Ctrl+C`), бот расшифрует запись и напечатает путь к `transcript.md`.
+3. Бот напишет в консоль, что подключился и идёт запись. Когда встреча завершится (или вы нажмёте `Ctrl+C`),
+   он расшифрует запись и напечатает путь к `transcript.md`:
 
-Полезно при первом запуске на новой версии интерфейса Телемоста:
+   ```text
+   sessions\2026-12-28_20-58-16_12345678901234\transcript.md
+   ```
+
+Что нужно на компьютере:
+
+- Windows 10 x64 (обновлённая — с Microsoft Edge на движке Chromium, он есть в системе по умолчанию)
+  или установленный Google Chrome;
+- доступ в интернет к сайту Телемоста. Всё остальное уже внутри exe.
+
+Проверить окружение без подключения к встрече: `telemost-bot.exe doctor`.
+
+> При первом запуске неподписанного exe Windows SmartScreen может показать «Система Windows защитила ваш
+> компьютер» — нажмите «Подробнее» → «Выполнить в любом случае». Или соберите exe сами (см.
+> [Сборка из исходников](#сборка-из-исходников)) — в том числе автоматически через GitHub Actions.
+
+## Быстрый старт на macOS
+
+1. Скачайте `telemost-bot-<версия>-macos-universal.dmg` из раздела **Releases** (или из артефактов
+   GitHub Actions) и откройте образ.
+2. Перетащите **«Телемост-бот»** в папку **«Программы»** (Applications).
+3. Первый запуск: приложение подписано ad-hoc (без сертификата Apple), поэтому macOS покажет
+   «разработчик не подтверждён». Нажмите по «Телемост-бот» в Finder правой кнопкой → **«Открыть»** →
+   **«Открыть»**. Либо один раз из Терминала:
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Телемост-бот.app"
+   ```
+
+4. В окне приложения вставьте ссылку на встречу, при желании измените имя бота и нажмите
+   **«Подключиться и записать»**. Бот войдёт гостем с выключенными микрофоном и камерой; в окне идёт
+   журнал работы и таймер записи. Когда встреча завершится (или вы нажмёте **«Остановить и расшифровать»**),
+   появится кнопка **«Открыть»** для `transcript.md` и **«Показать в Finder»`.
+5. Записи и расшифровки по умолчанию лежат в `~/Документы/Телемост-бот` (папку можно изменить в окне
+   приложения; меню «Записи» → «Открыть папку записей»).
+
+Что нужно на Mac:
+
+- macOS 12 (Monterey) или новее, Apple Silicon или Intel (приложение универсальное);
+- **Chromium-совместимый браузер**: Google Chrome, Microsoft Edge, Chromium или Яндекс Браузер
+  (Safari не подходит — им нельзя управлять по Chrome DevTools Protocol). Если браузер не установлен,
+  бот напишет об этом в журнале;
+- доступ в интернет к сайту Телемоста. Модели TinyASR уже внутри приложения.
+
+Внутри `.app` лежит и консольный бинарник — им можно пользоваться из Терминала:
 
 ```bash
-./bin/telemost-bot run "<ссылка>" --headed --debug
+"/Applications/Телемост-бот.app/Contents/MacOS/telemost-bot" run "https://telemost.yandex.ru/j/…" --name "Бот-секретарь"
+"/Applications/Телемост-бот.app/Contents/MacOS/telemost-bot" doctor
 ```
-
-Окно браузера будет видно, а скриншоты и дамп кнопок попадут в `sessions/<…>/screenshots/`.
 
 ## Использование
 
-### Команды
-
-```bash
-./bin/telemost-bot run "<ссылка Телемоста>" [опции]     # подключиться, записать, расшифровать
-./bin/telemost-bot transcribe <каталог сессии> [опции]  # расшифровать сохранённую запись
-./bin/telemost-bot doctor                               # проверить окружение
-```
-
-Только запись, без Python-части:
-
-```bash
-node bot/join.mjs --url "<ссылка>" --out-dir sessions --name "Бот-секретарь"
+```text
+telemost-bot run <ссылка Телемоста> [опции]       подключиться, записать встречу и расшифровать
+telemost-bot transcribe <каталог сессии> [опции]  расшифровать уже записанную встречу
+telemost-bot doctor                               проверить модели и браузер
+telemost-bot                                      интерактивный режим (спросит ссылку и имя)
 ```
 
 ### Опции `run`
@@ -168,29 +143,29 @@ node bot/join.mjs --url "<ссылка>" --out-dir sessions --name "Бот-се�
 | Опция | По умолчанию | Назначение |
 |---|---|---|
 | `--name "Имя"` | `Бот-секретарь` | имя бота во встрече |
-| `--lang ru\|en\|uk\|auto` | `auto` | язык распознавания (`auto` — определить по звуку через `tinylid`) |
-| `--pack en-ru-uk` | автоматически | языковой пакет TinyASR из `models/` |
-| `--model-dir DIR` | `./models` | каталог с моделями |
-| `--sessions-dir DIR` | `./sessions` | куда складывать записи |
+| `--lang auto\|ru\|en\|uk\|…` | `auto` | язык распознавания (`auto` — определить по звуку через `tinylid`) |
+| `--pack en-ru-uk` | встроенный `en-ru-uk` | языковой пакет TinyASR (для внешних пакетов см. `--model-dir`) |
+| `--model-dir DIR` | — | каталог с внешними моделями (для других языков) |
+| `--sessions-dir DIR` | `sessions` | куда складывать записи (относительно текущей папки) |
+| `--out FILE.md` | `sessions\<…>\transcript.md` | куда сохранить расшифровку |
 | `--beam N` | `4` | ширина лучевого поиска TinyASR (`1` — быстрее) |
 | `--threads N` | `min(4, ядра)` | потоков распознавания |
 | `--merge-gap СЕК` | `15` | склеивать реплики одного спикера с паузой до N секунд |
 | `--context "термины, фамилии"` | — | текст-подсказка для распознавания редких слов |
-| `--out FILE.md` | в каталог сессии | куда положить `transcript.md` |
-| `--headed` | выкл. | показать окно браузера (отладка) |
-| `--debug` | выкл. | скриншоты и дамп кнопок в `sessions/<…>/screenshots/` |
-| `--browser chromium\|chrome` | `chromium` | встроенный Chromium Playwright или системный Google Chrome |
 | `--max-duration СЕК` | `21600` | максимум длительности записи |
 | `--alone-timeout СЕК` | `45` | остановиться, если все участники вышли и бот остался один |
 | `--empty-timeout СЕК` | `600` | сколько ждать первых участников |
 | `--waiting-room-timeout СЕК` | `300` | сколько ждать входа из зала ожидания |
 | `--join-timeout СЕК` | `60` | сколько ждать появления экрана подключения |
+| `--headed` | выкл. | показать окно браузера (отладка) |
+| `--debug` | выкл. | подробный лог (при ошибке — список видимых кнопок) |
+| `--browser PATH` | автопоиск | путь к `msedge.exe` / `chrome.exe` (или переменная `TELEMOST_BOT_BROWSER`) |
 | `--no-transcribe` | выкл. | только записать, без расшифровки |
 
 ### Опции `transcribe`
 
 `<каталог сессии>`, `--lang`, `--pack`, `--model-dir`, `--beam`, `--threads`, `--merge-gap`, `--context`,
-`--out FILE.md` — те же значения по умолчанию, что и у `run`.
+`--out FILE.md` — с теми же значениями по умолчанию, что и у `run`.
 
 ### Что произойдёт при `Ctrl+C`
 
@@ -199,21 +174,21 @@ node bot/join.mjs --url "<ссылка>" --out-dir sessions --name "Бот-се�
 
 ## Результат
 
-Каталог сессии `sessions/<дата>_<номер встречи>/`:
+Каталог сессии `sessions\<дата>_<номер встречи>\`:
 
-```
+```text
 meta.json            ссылка, номер комнаты, имя бота, время входа, длительность, причина остановки
 events.jsonl         события страницы: дорожки, снимки ростера и говорящих (type=state)
-audio/tracks.jsonl   описание дорожек t1, t2, …
-audio/t1.pcm         Int16 LE, 16 кГц, моно (сырая запись дорожки)
-audio/t1.rms.jsonl   громкость каждого кадра (256 мс): {i, at, rms}
-audio/t1.wav, …      WAV по дорожкам (после transcribe)
-audio/mix.wav        общий микс всех дорожек
+audio\tracks.jsonl   описание дорожек t1, t2, …
+audio\t1.pcm         Int16 LE, 16 кГц, моно (сырая запись дорожки)
+audio\t1.rms.jsonl   громкость каждого кадра (256 мс): {i, at, rms}
+audio\t1.wav, …      WAV по дорожкам (после transcribe)
+audio\mix.wav        общий микс всех дорожек
 transcript.md        расшифровка в Markdown  ← главный результат
 transcript.json      то же самое в машинном виде (блоки, реплики, спикеры, уверенность)
 ```
 
-Пример `transcript.md` (фрагмент):
+Фрагмент `transcript.md`:
 
 ```markdown
 # Расшифровка встречи в Яндекс Телемосте
@@ -242,6 +217,44 @@ transcript.json      то же самое в машинном виде (блок
 
 Полный пример: [`examples/example-transcript.md`](examples/example-transcript.md).
 
+## Как это работает
+
+```
+┌──────────────────────────── telemost-bot.exe (Rust, один файл) ────────────────────────────┐
+│ main.rs / cli            run | transcribe | doctor | интерактивный режим, Ctrl+C           │
+│ telemost.rs + browser.rs подключение через CDP к Edge/Chrome (--headless=new, временный    │
+│                          профиль): онбординг → «Продолжить в браузере» → экран подключения   │
+│                          (iframe /private-join/…): имя, микрофон/камера off → «Подключиться» │
+│                          → наблюдение: ростер, говорящий, завершение встречи                │
+│ assets/capture-init.js   внедряется в каждый фрейм: перехват RTCPeerConnection, граф WebAudio │
+│                          на каждую входящую дорожку (16 кГц, кадры 256 мс → PCM+base64, RMS), │
+│                          чтение DOM (плитки, зелёная рамка говорящего) → CDP-биндинги        │
+│ recorder.rs              sessions\<…>\: meta.json, events.jsonl, audio\tN.pcm, tN.rms.jsonl  │
+│ asr.rs                   крейт tinyasr (встроен в exe): TinyASR + tinylid + tinypar + VAD   │
+│ diarize.rs               дорожка ↔ имя спикера (голосование по подсветке говорящего), mixed  │
+│ transcript.rs / pipeline.rs  реплики → блоки диалога → transcript.md + transcript.json       │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+Особенности реализации:
+
+- **Браузером управляет собственный минимальный клиент CDP** (`browser.rs`, ~300 строк): запуск
+  Chromium-совместимого браузера с `--remote-debugging-port=0`, чтение порта из `DevToolsActivePort`,
+  WebSocket-клиент на `tungstenite`, команды `Runtime.evaluate` / `Runtime.addBinding` / `Page.*`.
+  Node.js и Playwright не нужны. DOM-действия (поиск кнопок, ввод имени, клики) выполняются небольшим
+  JS-помощником, который обходит same-origin iframe звонка.
+- **Звук берётся из самих дорожек WebRTC** (`track`-события `RTCPeerConnection` →
+  `MediaStreamAudioSourceNode` → `ScriptProcessor`), а не из системного вывода: каналы не смешиваются,
+  запись не зависит от звуковых устройств ОС.
+- **`AudioContext` создаётся сразу на 16 кГц** — браузер сам ресемплит 48 кГц → 16 кГц.
+- **События интерфейса** читаются только по `data-testid` и структуре (плитки `[data-video-root="true"] video`,
+  имя в `span[title]`, рамка говорящего в `::after` оверлея цвета `rgb(29, 204, 102)`, панель звонка с
+  `end-call-alt-button` / `share-button` / `turn-*-camera-button`), без локализованных подписей и
+  сгенерированных CSS-классов.
+- **TinyASR подключается как Rust-крейт** ([dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)) и
+  компилируется прямо в бинарник; модели (`en-ru-uk.tzf`, `silero_vad.onnx`, `tinypar.tpar`, `tinylid.bin`)
+  встраиваются в exe на этапе сборки (`build.rs`, `include_bytes!`).
+
 ## Как определяются спикеры
 
 1. **Аудио на дорожках.** В Телемосте 3.0 каждый удалённый участник приходит отдельной WebRTC-аудиодорожкой.
@@ -259,14 +272,15 @@ transcript.json      то же самое в машинном виде (блок
 5. **Тихие дорожки.** Телемост может отдавать рядом с основной ещё одну дорожку без звука (например, пока в
    встрече никого нет или для служебного потока). Дорожки, в которых за всю встречу не было ни одного кадра с
    речью, спикерами не считаются: распознавание для них пропускается, а в технических деталях они помечаются
-   «речи нет (тишина)».
+   «речи нет (тишина)». Состав участников («бот один», «все вышли») определяется только по ростеру интерфейса,
+   а не по числу дорожек.
 
 Ограничения:
 
 - имя спикера — это имя, под которым участник отображается в Телемосте; переименование или смена плитки
   посреди встречи могут дать второго спикера с тем же или новым именем;
 - при сильном наложении речи и в режиме «mixed» атрибуция фрагментов может ошибаться — сверяйтесь с аудио
-  (`audio/mix.wav`);
+  (`audio\mix.wav`);
 - бот записывает только **звук** (не видео) и только удалённых участников; свой микрофон он выключает до входа;
 - в зале ожидания бот ждёт входа до `--waiting-room-timeout` секунд; если организатор не впустил, запись
   завершается с причиной `waiting_room_timeout`;
@@ -274,101 +288,174 @@ transcript.json      то же самое в машинном виде (блок
 
 ## Языки и модели
 
-- Пакет по умолчанию — `en-ru-uk` (русский, английский, украинский): `models/en-ru-uk.tzf`.
-- Другие пакеты: `scripts/download_models.sh fr-de`, затем `--pack fr-de --lang fr`. Полный список —
-  [`models/` на Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models)
-  (`en-es-it-pt`, `pl-cs-sk`, `tr-az`, `kk-ky`, `zh`, `ja`, `ko`, `ar`, `hi-mr-ur`, …).
+- В exe встроен пакет `en-ru-uk` (русский, английский, украинский).
+- Другие языковые пакеты TinyASR (`fr-de`, `en-es-it-pt`, `pl-cs-sk`, `tr-az`, `kk-ky`, `zh`, `ja`, `ko`,
+  `ar`, `hi-mr-ur`, … — см. [`models/` на Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models))
+  скачиваются в `models/` скриптом `python scripts/fetch_assets.py fr-de` и подключаются при запуске:
+  `telemost-bot.exe run "<ссылка>" --model-dir models --pack fr-de --lang fr`.
 - Язык по умолчанию — `auto`: `tinylid` определяет его по первым секундам речи среди языков выбранной модели.
-- `tinypar.tpar` (абзацы) и `silero_vad.onnx` (VAD) подключаются автоматически, если лежат в `--model-dir`.
+- `tinypar.tpar` (абзацы) и `silero_vad.onnx` (VAD) подключаются автоматически.
+
+## Сборка из исходников
+
+Нужны: Rust 1.85+ ([rustup.rs](https://rustup.rs)), Python 3 (только стандартная библиотека) и git.
+
+### Windows 10 (нативная сборка, MSVC)
+
+```bat
+python scripts\fetch_assets.py
+cargo build --release
+target\release\telemost-bot.exe doctor
+```
+
+(В Git Bash то же самое делает `./scripts/build_windows.sh` — соберёт exe и упакует zip в `dist\`.)
+
+### macOS (.app с GUI + DMG)
+
+Нужны Xcode Command Line Tools (`swiftc`, `lipo`, `codesign`, `hdiutil`, `sips`, `iconutil`) и цели Rust
+`aarch64-apple-darwin` + `x86_64-apple-darwin`:
+
+```bash
+python3 scripts/fetch_assets.py
+./scripts/build_macos.sh
+# → dist/telemost-bot-0.2.0-macos-universal.dmg (внутри — «Телемост-бот.app»)
+```
+
+Скрипт собирает universal-ядро `telemost-bot` (arm64 + x86_64), компилирует SwiftUI-оболочку
+(`macos/TelemostBotApp.swift`) под обе архитектуры, склеивает всё в «Телемост-бот.app» с иконкой
+(`macos/AppIcon.icns`, рисуется `scripts/make_icon.py`), подписывает ad-hoc и упаковывает в DMG
+(внутри — ярлык «Программы» и инструкция «Читать перед запуском.txt»). Приложение требует macOS 12+.
+
+### macOS / Linux → кросс-компиляция под Windows 10 x64
+
+```bash
+# macOS: brew install mingw-w64      Linux (Debian/Ubuntu): sudo apt install gcc-mingw-w64-x86-64
+rustup target add x86_64-pc-windows-gnu
+./scripts/build_windows.sh
+# → dist/telemost-bot-0.2.0-windows-x64.zip (telemost-bot.exe + README.txt + LICENSE.txt)
+```
+
+Ссылки для кросс-линковки заданы в `.cargo/config.toml`. Готовый exe не требует DLL MinGW: он импортирует
+только системные библиотеки Windows (`KERNEL32`, `ADVAPI32`, `WS2_32`, `bcrypt`, UCRT).
+
+### GitHub Actions
+
+Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) состоит из двух job'ов:
+
+- `windows` (`windows-latest`): скачивает модели, запускает `cargo test --release`, собирает `telemost-bot.exe`,
+  упаковывает `telemost-bot-windows-x64.zip` в артефакт;
+- `macos` (`macos-latest`): скачивает модели, запускает `cargo test --release`, вызывает `scripts/build_macos.sh`
+  (universal `.app` + DMG) и кладёт `telemost-bot-<версия>-macos-universal.dmg` в артефакт.
+
+Для тегов `v*` оба job'а прикрепляют свои файлы к общему GitHub Release.
 
 ## Тестирование
 
 ```bash
-npm test                                     # Node: DOM-ростер, мок-подключение, сквозной сценарий (~1.5 мин)
-npm run test:fast                            # только быстрые тесты DOM-ростера
-PYTHONPATH=python .venv/bin/python -m pytest python/tests -q
-./tests/sim/make_audio.sh                    # TTS-реплики для симулятора (macOS say + afconvert)
-node tests/sim/run-sim.mjs --files anna,boris,chen --gap 1.5 --overlap 1.0
-./bin/telemost-bot transcribe sessions/<…>_sim
+python scripts/fetch_assets.py   # модели и исходники tinyasr (если ещё не скачаны)
+cargo test                       # 26 модульных + 3 интеграционных теста (~25 с)
 ```
 
-Что покрыто автоматическими тестами:
+Что покрыто тестами:
 
-- `tests/roster.test.mjs` — чтение ростера и говорящего из фикстур DOM Телемоста (галерея, докладчик,
-  демонстрация экрана, одинаковые имена, скрытые плитки, выключенный микрофон);
-- `tests/join-flow.test.mjs` — сценарий `bot/join.mjs` на **мок-Телемосте** (`tests/mock-telemost.mjs`):
-  онбординг-попап → «Продолжить в браузере» → iframe `/private-join/` → имя, выключение микрофона и камеры →
-  «Подключиться» → запись двух дорожек → экран «Вы покинули встречу» → корректная финализация;
-- `tests/e2e-pipeline.test.mjs` — сквозной прогон: мок-встреча → `join.mjs` → `telemost_bot transcribe`
-  (настоящий TinyASR) → `transcript.md` с правильными спикерами и текстом реплик;
-- `python/tests/` — диаризация (голосование, доминирование дорожек, устаревание снимков, режим mixed),
-  склейка реплик, чтение сессии, WAV, рендер Markdown, реальное распознавание TTS-файла и определение языка;
-- вручную проверено на **живой встрече в Телемосте**: вход гостем по ссылке, ожидание инициализации кнопок
-  устройств и выключение микрофона/камеры до входа, ростер участников, индикатор говорящего, запись и
-  расшифровка реальной речи и речи второго участника с синтезированным микрофоном, тихая служебная дорожка
-  (помечается «речи нет»), `Ctrl+C` во время `run` (штатная остановка → расшифровка записанного),
-  автоматическая остановка «все участники вышли»; понятная ошибка «Такого звонка нет» на несуществующей ссылке.
+- `tests/unit.rs` — диаризация (голосование по подсветке говорящего, доминирование дорожек, устаревание
+  снимков, режим mixed, тихие дорожки), склейка реплик, слова→текст (join, абзацы), форматирование
+  дат/таймкодов, рендер Markdown, чтение сессии, WAV, base64, запись и чтение сессии `recorder.rs`;
+- `tests/e2e.rs` — распознавание TinyASR на синтезированной речи (ru/en/uk, определение языка, тишина),
+  проверка ссылок и **сквозной сценарий на мок-Телемосте в настоящем браузере**: онбординг-попап →
+  «Продолжить в браузере» → iframe `/private-join/` → имя, выключение микрофона и камеры до входа →
+  «Подключиться» → запись двух дорожек → экран «Вы покинули встречу» → TinyASR → `transcript.md` с
+  правильными спикерами и репликами;
+- дополнительно вручную проверено на **живой встрече в Телемосте** (macOS, Google Chrome, 28.12.2026):
+  вход гостем по ссылке, ожидание инициализации кнопок устройств и выключение микрофона/камеры до входа,
+  ростер участников, индикатор говорящего, запись и расшифровка речи удалённого участника (второй участник
+  с синтезированным микрофоном), тихая служебная дорожка, `Ctrl+C`, автоматическая остановка
+  «все участники вышли» и расшифровка.
 
-В автоматические тесты живая встреча не входит — для неё нужна действующая ссылка и вход гостем; сценарий
-подключения и распознавание проверяются на мок-Телемосте и симуляторе. Если интерфейс Телемоста изменился,
-запустите с `--debug --headed`: скриншоты и список кнопок окажутся в `sessions/<…>/screenshots/` и в логе.
+Сборка под Windows x64 проверена кросс-компиляцией (PE32+ exe, только системные импорты Windows);
+запуск и тесты на реальной Windows выполняет workflow GitHub Actions на `windows-latest`.
+
+Приложение для macOS проверено локально целиком: `scripts/build_macos.sh` собирает universal `.app`
+(SwiftUI-оболочка + Rust-ядро, архитектуры arm64 и x86_64), ad-hoc подпись проходит
+`codesign --verify --deep --strict`, а запущенное из DMG приложение проходит smoke-тест: окно
+открывается, приложение само запускает встроенный `telemost-bot` на мок-Телемосте, записывает двух
+участников и получает `transcript.md` со спикерами и репликами. Визуальная вёрстка окна вручную не
+проверялась; сборка и тесты в GitHub Actions на `macos-latest` локально не запускались.
 
 ## Структура проекта
 
-```
-bot/
-  join.mjs            подключение к Телемосту, наблюдение за встречей, финализация сессии
-  capture-init.js     внедряемый скрипт: перехват WebRTC, PCM-граф WebAudio, чтение ростера/говорящего
-  lib/recorder.mjs    приём аудиокадров/событий от страницы и запись в каталог сессии
-python/telemost_bot/
-  cli.py              команды run / transcribe / doctor
-  pipeline.py         конвейер распознавания и сборки результата
-  tinyasr.py          ctypes-обёртка libtinyasr (tinyasr_file_*, tinylid_*)
-  session.py          формат сессии, чтение, WAV, микс
-  diarize.py          спикеры: дорожки ↔ имена, таймлайн говорящего, режим mixed
-  transcript.py       текст из слов, склейка реплик, Markdown/JSON
+```text
+Cargo.toml, Cargo.lock       крейт telemost-bot (bin + lib), зависимости: tinyasr, serde_json, tungstenite, url, chrono, ctrlc
+build.rs                     встраивает модели из models/ в exe (cfg embedded_models)
+.cargo/config.toml           линкер mingw-w64 для кросс-сборки под Windows
+macos/
+  TelemostBotApp.swift       GUI для macOS (SwiftUI): окно со ссылкой, именем, журналом, стоп-кнопкой и результатом
+  Info.plist                 Info.plist бандла (подставляется версия из Cargo.toml)
+  AppIcon.icns               иконка приложения (генерируется scripts/make_icon.py)
+src/
+  main.rs                    CLI: run / transcribe / doctor / интерактивный режим, Ctrl+C, UTF-8 консоль Windows
+  lib.rs                     экспорт модулей для тестов
+  browser.rs                 поиск и запуск Edge/Chrome/Chromium, HTTP к DevTools, WebSocket-клиент CDP
+  telemost.rs                сценарий подключения к Телемосту, наблюдение за встречей, финализация сессии
+  recorder.rs                приём аудиокадров/событий через CDP-биндинги, запись сессии на диск
+  asr.rs                     TinyASR (tinyasr::Models/Transcription), tinylid, встроенные или внешние модели
+  diarize.rs                 спикеры: дорожки ↔ имена, таймлайн говорящего, режим mixed
+  transcript.rs              текст из слов, склейка реплик, Markdown/JSON
+  pipeline.rs                конвейер: сессия → WAV → распознавание → спикеры → transcript.md/.json
+  session.rs                 формат сессии, чтение, WAV, микс
+assets/capture-init.js       внедряемый в страницу скрипт: перехват WebRTC, WebAudio-граф, чтение ростера
+tests/
+  unit.rs, e2e.rs            тесты; tests/common/mod.rs — мок-Телемост (HTTP-сервер); tests/fixtures/ — страницы и TTS-речь
 scripts/
-  setup.sh            полная установка
-  build_tinyasr.sh    сборка libtinyasr (cdylib) из исходников tinyasr
-  download_models.sh  загрузка моделей TinyASR с Hugging Face
-tests/                Node-тесты (ростер, мок-Телемост, e2e), симулятор встречи tests/sim/
-python/tests/         pytest-тесты Python-части
-examples/             пример transcript.md
-bin/telemost-bot      лаунчер CLI
-vendor/tinyasr/       исходники tinyasr (клонируются build_tinyasr.sh), libtinyasr.* — не в репозитории
-models/               модели TinyASR (download_models.sh) и результаты — не в репозитории
+  fetch_assets.py            скачивает модели TinyASR в models/ и исходники tinyasr в vendor/tinyasr
+  build_windows.sh           сборка/кросс-сборка telemost-bot.exe и упаковка zip в dist/
+  build_macos.sh             сборка universal .app (SwiftUI + Rust), ad-hoc подпись, DMG в dist/
+  make_icon.py               рисует иконку AppIcon.icns без внешних зависимостей
+  windows-readme.txt         краткая инструкция внутри zip для Windows
+  macos-readme.txt           краткая инструкция внутри DMG («Читать перед запуском.txt»)
+examples/example-transcript.md  пример transcript.md
+.github/workflows/build.yml  сборка и тесты на windows-latest и macos-latest, артефакты и Release
 ```
 
-В репозиторий не попадают (см. `.gitignore`): `node_modules/`, `.venv/`, `models/*.tzf|*.gz|*.onnx|*.tpar|*.bin`,
-`vendor/tinyasr/`, `vendor/libtinyasr.*`, `sessions/*`, тестовые WAV (`tests/sim/audio/*.wav`). Они
-скачиваются или собираются скриптами установки.
+В репозиторий не попадают (см. `.gitignore`): `target/`, `dist/`, `models/*` (кроме `.gitkeep`),
+`vendor/tinyasr/`, `sessions/*`. Модели и исходники tinyasr скачиваются `scripts/fetch_assets.py`.
+Тестовые голосовые файлы (`tests/fixtures/audio/*.wav`) — синтезированная macOS `say` речь, лежат в репозитории.
 
 ## Частые проблемы
 
+- **«Не найден Chromium-совместимый браузер»** — установите Microsoft Edge или Google Chrome либо укажите
+  путь вручную: `--browser "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"` или переменная
+  окружения `TELEMOST_BOT_BROWSER`. На macOS это Google Chrome / Microsoft Edge / Chromium / Яндекс Браузер
+  в `/Applications` (Safari не подходит).
+- **macOS: «Не удалось открыть приложение, так как разработчик не может быть проверен»** — приложение
+  подписано ad-hoc. Нажмите по «Телемост-бот» правой кнопкой → «Открыть» → «Открыть» или выполните
+  `xattr -dr com.apple.quarantine "/Applications/Телемост-бот.app"`.
+- **macOS: «Требуется macOS 12 или новее»** — приложение собрано с минимальной версией macOS 12 (Monterey).
 - **«Экран подключения не найден»** — изменился интерфейс Телемоста, ссылка не открылась или показывается
-  требование войти в аккаунт. Запустите с `--debug --headed`, посмотрите скриншоты и кнопки в логе.
+  требование войти в аккаунт. Запустите с `--debug --headed` и посмотрите лог/окно браузера.
 - **«Телемост сообщает: такого звонка нет»** — опечатка в ссылке, встреча удалена или ещё не создана
   организатором.
 - **«Не дождались входа во встречу»** — бот в зале ожидания; увеличьте `--waiting-room-timeout` или попросите
   организатора впустить.
 - **Спикеры подписаны «Спикер 1», «Спикер 2»** — индикатор говорящего не сработал (изменилась разметка или
   одинаковые имена). Запись и текст при этом корректны; имена участников видны в таблице.
-- **«libtinyasr не найдена» / ошибка загрузки модели** — выполните `scripts/build_tinyasr.sh` и
-  `scripts/download_models.sh`; проверьте `./bin/telemost-bot doctor`.
-- **Не ставится Rust** — поставьте через [rustup](https://rustup.rs)
-  (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal`);
-  `scripts/build_tinyasr.sh` сам добавляет `~/.cargo/bin` в `PATH`.
-- **Нужен язык, которого нет в `en-ru-uk`** — скачайте нужный пакет (`scripts/download_models.sh fr-de`) и
-  запускайте с `--pack fr-de --lang fr`.
+- **SmartScreen/антивирус ругается на exe** — файл не подписан сертификатом; выберите «Подробнее» →
+  «Выполнить в любом случае» или соберите exe самостоятельно / возьмите из GitHub Actions.
+- **Windows 10 N/KN** — без «Media Feature Pack» в системе нет медиакодеков WebRTC; установите пакет
+  мультимедиа или используйте обычную редакцию Windows 10.
+- **Кракозябры в консоли** — бот сам переключает кодовую страницу консоли на UTF-8; в старом `cmd.exe`
+  можно предварительно выполнить `chcp 65001`.
+- **Не удаётся сохранить сессию** — запускайте exe из папки, куда есть права на запись (не из `Program Files`),
+  либо укажите `--sessions-dir "D:\Встречи"`.
 
 ## Приватность и правовое использование
 
 - Запись и расшифровка разговоров допустимы только с согласия участников и в соответствии с применимым
   законодательством и правилами вашей организации. Бот не аффилирован с Яндексом.
-- Вся обработка идёт локально: аудио и расшифровки остаются в `sessions/` на вашей машине; наружу уходят только
-  запросы к сайту Телемоста (как у обычного участника) и скачивание моделей/зависимостей при установке.
+- Вся обработка идёт локально: аудио и расшифровки остаются в `sessions\` на вашем компьютере; наружу уходят
+  только запросы к сайту Телемоста (как у обычного участника) и скачивание зависимостей при сборке.
 - В репозитории нет токенов, ключей API, ссылок на реальные встречи и персональных данных: тесты и примеры
-  используют вымышленные имена и тестовые номера комнат.
+  используют вымышленные имена, синтезированную речь и тестовый номер комнаты.
 
 ## Лицензия и благодарности
 
@@ -376,5 +463,6 @@ models/               модели TinyASR (download_models.sh) и резуль�
   [TinyASR](https://github.com/dkaraush/tinyasr) / [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)
   (модели обучены в том числе на YODAS v3, CC BY 3.0; VAD — Silero VAD, MIT).
 - Логика чтения ростера Телемоста (плитки, рамка говорящего, `data-testid`) написана по мотивам открытых
-  проектов [Audelin](https://github.com/igor1309/audelin) и [WebRTCTranscribe](https://github.com/Agasper/WebRTCTranscribe)
-  (сценарий входа).
+  проектов [Audelin](https://github.com/igor1309/audelin) и [WebRTCTranscribe](https://github.com/Agasper/WebRTCTranscribe).
+- Версия 0.1 на Node.js + Python осталась в истории коммитов (первый коммит репозитория); актуальная
+  версия — этот Rust-порт с портативной сборкой для Windows 10.

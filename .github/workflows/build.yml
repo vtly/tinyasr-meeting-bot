@@ -1,0 +1,92 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Подготовить ассеты (модели TinyASR и исходники tinyasr)
+        run: python scripts/fetch_assets.py
+
+      - name: Тесты (модульные + сквозной на мок-Телемосте + TinyASR)
+        run: cargo test --release -- --test-threads=1
+
+      - name: Сборка telemost-bot.exe (модели встроены в exe)
+        run: cargo build --release
+
+      - name: Упаковка portable-архива
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/telemost-bot.exe dist/telemost-bot.exe
+          Copy-Item LICENSE dist/LICENSE.txt
+          Copy-Item scripts/windows-readme.txt dist/README.txt
+          Compress-Archive -Path dist/telemost-bot.exe, dist/LICENSE.txt, dist/README.txt `
+            -DestinationPath dist/telemost-bot-windows-x64.zip -Force
+
+      - name: Артефакт сборки
+        uses: actions/upload-artifact@v4
+        with:
+          name: telemost-bot-windows-x64
+          path: dist/telemost-bot-windows-x64.zip
+
+      - name: GitHub Release (для тегов v*)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/telemost-bot-windows-x64.zip
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Подготовить ассеты (модели TinyASR и исходники tinyasr)
+        run: python3 scripts/fetch_assets.py
+
+      - name: Тесты (модульные + сквозной на мок-Телемосте + TinyASR)
+        run: cargo test --release -- --test-threads=1
+
+      - name: Сборка .app (SwiftUI + Rust, universal) и DMG
+        run: ./scripts/build_macos.sh
+
+      - name: Артефакт сборки
+        uses: actions/upload-artifact@v4
+        with:
+          name: telemost-bot-macos-universal
+          path: dist/telemost-bot-*-macos-universal.dmg
+
+      - name: GitHub Release (для тегов v*)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/telemost-bot-*-macos-universal.dmg

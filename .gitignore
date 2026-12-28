@@ -1,31 +1,21 @@
-# Зависимости и окружения
-node_modules/
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-*.egg-info/
-.coverage
-.env
-.env.*
-.idea/
-.vscode/
-.DS_Store
+# Сборка Rust
+/target/
+/dist/
 
 # Записи встреч и результаты
 sessions/*
 !sessions/.gitkeep
 
-# Модели TinyASR и собранная библиотека (скачиваются/собираются скриптами)
-models/*.gz
-models/*.tzf
-models/*.onnx
-models/*.tpar
-models/*.bin
-models/*.part
-vendor/tinyasr/
-vendor/libtinyasr.*
+# Модели TinyASR и исходники библиотеки (скачиваются scripts/fetch_assets.py)
+/models/*
+!/models/.gitkeep
+/vendor/tinyasr/
+/vendor/libtinyasr.*
 
-# Тестовые голосовые дорожки (генерируются tests/sim/make_audio.sh)
-tests/sim/audio/*.wav
-tests/sim/audio/*.aiff
+# Python/Node/IDE
+__pycache__/
+node_modules/
+.venv/
+.idea/
+.vscode/
+.DS_Store

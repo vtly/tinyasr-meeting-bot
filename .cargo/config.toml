@@ -1,0 +1,5 @@
+# Кросс-компиляция под Windows 10 x64 с macOS/Linux (нужен mingw-w64: brew install mingw-w64).
+# На самой Windows этот раздел не используется — там сборка идёт штатным MSVC-тулчейном.
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+ar = "x86_64-w64-mingw32-ar"
