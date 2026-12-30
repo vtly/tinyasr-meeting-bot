@@ -267,6 +267,10 @@ impl LaunchedBrowser {
             "--lang=ru-RU".to_string(),
             "--use-fake-ui-for-media-stream".to_string(),
             "--use-fake-device-for-media-stream".to_string(),
+            // Бот записывает звук из WebRTC-дорожек через WebAudio, а не из вывода браузера.
+            // Без этого флага Chromium в режиме --headless=new (и с окном) выводит звук встречи
+            // на системные динамики: микрофон пользователя ловит его обратно в встречу — эхо.
+            "--mute-audio".to_string(),
             "--autoplay-policy=no-user-gesture-required".to_string(),
             "--disable-blink-features=AutomationControlled".to_string(),
             "--window-size=1280,800".to_string(),
