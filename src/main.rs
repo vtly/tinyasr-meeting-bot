@@ -1,4 +1,4 @@
-//! telemost-bot — портативный бот для Яндекс Телемоста и Microsoft Teams на Rust:
+//! telemost-bot — портативный бот для Яндекс Телемоста, Microsoft Teams и Nextcloud Talk на Rust:
 //! подключается гостем по ссылке, записывает встречу по дорожкам участников, распознаёт речь
 //! моделью TinyASR (по спикерам) и сохраняет расшифровку в Markdown и JSON.
 
@@ -73,10 +73,10 @@ fn install_ctrlc() {
 
 fn print_help() {
     println!(
-        "telemost-bot {VERSION} — бот для Яндекс Телемоста и Microsoft Teams на базе TinyASR
+        "telemost-bot {VERSION} — бот для Яндекс Телемоста, Microsoft Teams и Nextcloud Talk на базе TinyASR
 
 Использование:
-  telemost-bot run <ссылка на встречу> [опции]     подключиться (Телемост или Microsoft Teams), записать встречу и расшифровать
+  telemost-bot run <ссылка на встречу> [опции]     подключиться (Телемост, Teams или Nextcloud Talk), записать встречу и расшифровать
   telemost-bot transcribe <каталог сессии> [опции] расшифровать уже записанную встречу
   telemost-bot doctor                              проверить модели и браузер
   telemost-bot                                     интерактивный режим (спросит ссылку и имя)
@@ -442,8 +442,8 @@ fn read_line(prompt: &str) -> String {
 }
 
 fn interactive() -> i32 {
-    println!("telemost-bot {VERSION} — бот для Яндекс Телемоста и Microsoft Teams на базе TinyASR");
-    let url = read_line("Ссылка на встречу (Телемост или Microsoft Teams): ");
+    println!("telemost-bot {VERSION} — бот для Яндекс Телемоста, Microsoft Teams и Nextcloud Talk на базе TinyASR");
+    let url = read_line("Ссылка на встречу (Телемост, Teams или Nextcloud Talk): ");
     if url.is_empty() {
         println!("Ссылка не указана.");
         return 64;

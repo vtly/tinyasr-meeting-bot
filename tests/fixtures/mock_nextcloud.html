@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8" /><title>Nextcloud Talk (mock)</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; }
+  .modal__content, .media-settings { background: #fff; border: 1px solid #ccc; padding: 16px; margin-bottom: 12px; }
+  .video-container { position: relative; width: 180px; height: 100px; background: #202124; display: inline-block; margin: 4px; color: #fff; }
+  .video-container.speaking { outline: 4px solid rgb(0, 130, 201); }
+  .localVideoContainer { width: 180px; height: 100px; background: #333; display: inline-block; margin: 4px; }
+  .bottom-bar { margin-top: 12px; }
+</style></head>
+<body>
+  <div id="app">
+    <div id="guest-modal">
+      <div class="modal__content">
+        <label for="textField">Enter your name</label>
+        <input id="textField" class="username-form__input" placeholder="Guest" type="text" value="" />
+        <button class="submit-button" type="button">Submit name and join</button>
+      </div>
+    </div>
+    <div id="topbar" style="display:none">
+      <div class="top-bar">
+        <button class="join-call" type="button" aria-label="Join call">Join call</button>
+      </div>
+    </div>
+    <div id="media-settings" class="media-settings" style="display:none">
+      <h2>Check devices</h2>
+      <button class="join-call action-button" type="button" aria-label="Join call">Join call</button>
+    </div>
+    <div id="call-root"></div>
+  </div>
+  <script>
+  (function () {
+    const state = { name: '' };
+    const report = (data) => fetch('/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }).catch(() => {});
+
+    document.querySelector('.submit-button').addEventListener('click', () => {
+      state.name = document.getElementById('textField').value;
+      document.getElementById('guest-modal').style.display = 'none';
+      document.getElementById('topbar').style.display = 'block';
+    });
+
+    document.querySelector('.top-bar .join-call').addEventListener('click', () => {
+      document.getElementById('media-settings').style.display = 'block';
+    });
+
+    document.querySelector('.media-settings .join-call').addEventListener('click', () => {
+      document.getElementById('media-settings').style.display = 'none';
+      document.getElementById('topbar').style.display = 'none';
+      startCall();
+    });
+
+    function startCall() {
+      const token = decodeURIComponent(String(location.pathname).split('/').filter(Boolean).pop() || '');
+      const prefix = 'nextcloud_per_' + btoa('talk') + '_';
+      const audioDisabled = localStorage.getItem(prefix + 'audioDisabled_' + token) === 'true';
+      const videoDisabled = localStorage.getItem(prefix + 'videoDisabled_' + token) === 'true';
+      report({ phase: 'joined', name: state.name, audioDisabled: audioDisabled, videoDisabled: videoDisabled });
+
+      const root = document.getElementById('call-root');
+      root.innerHTML = `
+        <div id="call-container">
+          <div id="videos">
+            <div class="video-container" id="container_anna_video_incoming" data-tile-session-id="anna">
+              <span class="participant-name">Анна Петрова</span>
+            </div>
+            <div class="video-container" id="container_boris_video_incoming" data-tile-session-id="boris">
+              <span class="participant-name">Boris Ivanov</span>
+            </div>
+            <div class="video-container" id="container_chen_video_incoming" data-tile-session-id="chen">
+              <span class="participant-name">Chen Wei</span>
+            </div>
+            <div class="localVideoContainer" data-tile-session-id="self">
+              <div class="bottom-bar"></div>
+            </div>
+          </div>
+          <div class="bottom-bar">
+            <div class="local-audio-control-wrapper">
+              <button class="audio-control-button" type="button" aria-label="Unmute audio">Unmute audio</button>
+            </div>
+            <div class="local-video-control-wrapper">
+              <button class="video-control-button" type="button" aria-label="Enable video">Enable video</button>
+            </div>
+            <div class="bottom-bar-options">
+              <button class="leave-call" type="button" aria-label="Leave call">Leave call</button>
+            </div>
+          </div>
+        </div>`;
+
+      (async () => {
+        try {
+          const ctx = new AudioContext();
+          await ctx.resume();
+          const participants = [];
+          for (const id of ['anna', 'boris']) {
+            const res = await fetch('/audio/' + id + '.wav');
+            const audio = await ctx.decodeAudioData(await res.arrayBuffer());
+            participants.push({ id: id, audio: audio, dest: ctx.createMediaStreamDestination() });
+          }
+          const pc = new RTCPeerConnection();
+          let t = ctx.currentTime + 1.0;
+          const t0 = t;
+          const plan = [];
+          for (const p of participants) {
+            const start = t, end = t + p.audio.duration;
+            const src = ctx.createBufferSource();
+            src.buffer = p.audio;
+            src.connect(p.dest);
+            setTimeout(() => src.start(), Math.max(0, (start - ctx.currentTime) * 1000));
+            plan.push({ id: p.id, start: start, end: end });
+            t = end + 2.0;
+          }
+          setTimeout(() => {
+            for (const p of participants) {
+              const track = p.dest.stream.getAudioTracks()[0];
+              pc.dispatchEvent(new MediaStreamTrackEvent('track', { track: track, streams: [p.dest.stream] }));
+            }
+          }, Math.max(100, (t0 - ctx.currentTime - 0.4) * 1000));
+          for (const p of plan) {
+            const tile = document.getElementById('container_' + p.id + '_video_incoming');
+            setTimeout(() => tile.classList.add('speaking'), Math.max(0, (p.start - ctx.currentTime) * 1000));
+            setTimeout(() => tile.classList.remove('speaking'), Math.max(0, (p.end - ctx.currentTime) * 1000) + 150);
+          }
+          setTimeout(() => {
+            root.innerHTML = '<div>You have left the call</div>';
+            report({ phase: 'ended' });
+          }, Math.max(0, (t - ctx.currentTime) * 1000) + 1500);
+        } catch (e) {
+          report({ phase: 'error', error: String((e && e.stack) || e) });
+        }
+      })();
+    }
+  })();
+  </script>
+</body></html>

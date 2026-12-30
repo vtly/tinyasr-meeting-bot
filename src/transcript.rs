@@ -346,9 +346,11 @@ impl TranscriptResult {
             Some(name) => format!("{name} (`{}`)", self.lang),
             None => format!("`{}`", self.lang),
         };
-        let is_teams = self.platform == "teams";
-        let platform_name = if is_teams { "Microsoft Teams" } else { "Яндекс Телемосте" };
-        let platform_note = if is_teams { "Microsoft Teams" } else { "Телемоста" };
+        let (platform_name, platform_note) = match self.platform.as_str() {
+            "teams" => ("Microsoft Teams", "Microsoft Teams"),
+            "nextcloud" => ("Nextcloud Talk", "Nextcloud Talk"),
+            _ => ("Яндекс Телемосте", "Телемоста"),
+        };
         let diar_note = if diag.mode == "mixed" {
             format!("по индикатору говорящего в интерфейсе {platform_note} (общая дорожка на нескольких участников)")
         } else {

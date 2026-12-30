@@ -30,6 +30,7 @@ const LOCAL_HOSTS: &[&str] = &["127.0.0.1", "localhost"];
 pub enum Platform {
     Telemost,
     Teams,
+    Nextcloud,
 }
 
 impl Platform {
@@ -37,6 +38,7 @@ impl Platform {
         match self {
             Platform::Telemost => "telemost",
             Platform::Teams => "teams",
+            Platform::Nextcloud => "nextcloud",
         }
     }
 
@@ -44,11 +46,34 @@ impl Platform {
         match self {
             Platform::Telemost => "Яндекс Телемост",
             Platform::Teams => "Microsoft Teams",
+            Platform::Nextcloud => "Nextcloud Talk",
         }
     }
 }
 
-/// Определить платформу по ссылке. Для локальных мок-ссылок — по пути (`/meet/…`, `/l/meetup-join/…`).
+/// Токен встречи Nextcloud Talk из пути `/call/<token>` (в т.ч. `/index.php/call/<token>`,
+/// `/nextcloud/call/<token>`). Возвращает пустую строку, если путь не похож на ссылку Talk.
+pub fn nextcloud_token_from_path(path: &str) -> String {
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    for i in 0..segments.len() {
+        if segments[i].eq_ignore_ascii_case("call") {
+            if let Some(seg) = segments.get(i + 1) {
+                let token = percent_decode(seg);
+                if !token.is_empty()
+                    && token.len() <= 128
+                    && token
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+                {
+                    return token;
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// Определить платформу по ссылке. Для локальных мок-ссылок — по пути (`/meet/…`, `/call/…`).
 pub fn platform_from_url(raw: &str) -> Platform {
     let Ok(u) = url::Url::parse(raw.trim()) else {
         return Platform::Telemost;
@@ -56,6 +81,12 @@ pub fn platform_from_url(raw: &str) -> Platform {
     let host = u.host_str().unwrap_or("").to_ascii_lowercase();
     if TEAMS_HOSTS.contains(&host.as_str()) {
         return Platform::Teams;
+    }
+    if ALLOWED_HOSTS.contains(&host.as_str()) {
+        return Platform::Telemost;
+    }
+    if !nextcloud_token_from_path(u.path()).is_empty() {
+        return Platform::Nextcloud;
     }
     if LOCAL_HOSTS.contains(&host.as_str()) {
         let path = u.path();
@@ -280,6 +311,125 @@ const END_TEXTS_TEAMS: &[&str] = &[
     "Соединение потеряно",
     "Встреча окончена",
     "Собрание окончено",
+];
+
+// ---------------------------------------------------------------------------------------------
+// Nextcloud Talk (веб-клиент, вход гостем). Классы Vue-компонентов Talk + тексты RU/EN.
+// ---------------------------------------------------------------------------------------------
+
+const NC_NAME_SELECTORS: &[&str] = &[
+    "#textField",
+    "input.username-form__input",
+    ".modal__content input[type=\"text\"]",
+    "input[placeholder*=\"Guest\" i]",
+    "input[placeholder*=\"Гость\" i]",
+    "input[placeholder*=\"имя\" i]",
+    "input[placeholder*=\"name\" i]",
+    "input[type=\"text\"]",
+];
+const NC_SUBMIT_SELECTORS: &[&str] = &[
+    "button.submit-button",
+    ".submit-button",
+    ".modal__content button[type=\"submit\"]",
+];
+const NC_SUBMIT_LABELS: &[&str] = &[
+    "Submit name and join",
+    "Подтвердить имя и присоединиться",
+    "Отправить имя и присоединиться",
+    "Submit",
+    "Подтвердить",
+];
+const NC_JOIN_SELECTORS: &[&str] = &[
+    ".media-settings button.join-call",
+    ".media-settings .join-call .start-call-button--split",
+    ".media-settings .join-call button",
+    ".media-settings .action-button.join-call",
+    ".top-bar button.join-call",
+    ".top-bar .join-call .start-call-button--split",
+    ".top-bar .join-call button",
+    "button.join-call",
+    ".join-call .start-call-button--split",
+    ".join-call button",
+];
+const NC_MEDIA_JOIN_SELECTORS: &[&str] = &[
+    ".media-settings button.join-call",
+    ".media-settings .join-call .start-call-button--split",
+    ".media-settings .join-call button",
+    ".media-settings .action-button.join-call",
+];
+const NC_JOIN_LABELS: &[&str] = &[
+    "Join call",
+    "Start call",
+    "Присоединиться к звонку",
+    "Присоединиться к вызову",
+    "Начать звонок",
+    "Начать вызов",
+    "Подключиться к звонку",
+];
+const NC_MIC_ON_LABELS: &[&str] = &[
+    "Mute audio",
+    "Mute audio (M)",
+    "Выключить микрофон",
+    "Выключить микрофон (M)",
+];
+const NC_MIC_OFF_LABELS: &[&str] = &[
+    "Unmute audio",
+    "Unmute audio (M)",
+    "Включить микрофон",
+    "Включить микрофон (M)",
+];
+const NC_MIC_SELECTORS: &[&str] = &[
+    ".local-audio-control-wrapper button.audio-control-button",
+    ".local-audio-control-wrapper button",
+];
+const NC_VIDEO_ON_LABELS: &[&str] = &[
+    "Disable video",
+    "Disable video (V)",
+    "Отключить видео",
+    "Отключить видео (V)",
+];
+const NC_VIDEO_OFF_LABELS: &[&str] = &[
+    "Enable video",
+    "Enable video (V)",
+    "Включить видео",
+    "Включить видео (V)",
+];
+const NC_VIDEO_SELECTORS: &[&str] = &[
+    ".local-video-control-wrapper button.video-control-button",
+    ".local-video-control-wrapper button",
+];
+const NC_BLOCKERS: &[&str] = &[
+    "Conversation not found",
+    "This conversation does not exist",
+    "The conversation you are looking for does not exist",
+    "You are not allowed to join this conversation",
+    "You are not allowed to join this call",
+    "You have been removed from this conversation",
+    "You were removed from this conversation",
+    "Разговор не найден",
+    "Этот разговор не существует",
+    "Вам не разрешено присоединиться к этому разговору",
+    "Вам не разрешено присоединиться к этому звонку",
+    "Вас удалили из этого разговора",
+];
+const NC_END_TEXTS: &[&str] = &[
+    "You have left the call",
+    "You can rejoin the call or close this page.",
+    "Rejoin call",
+    "Call ended",
+    "The call has ended",
+    "Call has ended",
+    "This call has just ended",
+    "You were removed from this call",
+    "You have been removed from this conversation",
+    "Вы покинули звонок",
+    "Вы можете снова присоединиться к звонку или закрыть эту страницу.",
+    "Присоединиться к звонку снова",
+    "Звонок завершён",
+    "Звонок завершен",
+    "Звонок только что завершился",
+    "Вас удалили из этого разговора",
+    "Вы были удалены из разговора",
 ];
 
 fn is_microsoft_login_host(host: &str) -> bool {
@@ -646,18 +796,20 @@ pub fn validate_meeting_url(raw: &str, allow_local: bool) -> Result<String, Stri
         return Err(format!("Неподдерживаемый протокол ссылки: {}", u.scheme()));
     }
     let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+    let platform = platform_from_url(raw);
     let ok = ALLOWED_HOSTS.contains(&host.as_str())
         || TEAMS_HOSTS.contains(&host.as_str())
+        || platform == Platform::Nextcloud
         || (allow_local && is_local_host(&host));
     if !ok {
         return Err(format!(
-            "Неизвестный хост {host}; ожидается ссылка Яндекс Телемоста или Microsoft Teams"
+            "Неизвестный хост {host}; ожидается ссылка Яндекс Телемоста, Microsoft Teams или Nextcloud Talk"
         ));
     }
     let room = room_from_url(raw);
     if room.is_empty() {
         return Err(format!(
-            "Ссылка не похожа на ссылку встречи Яндекс Телемоста (/j/<номер>) или Microsoft Teams (/l/meetup-join/…, /meet/<номер>): {raw}"
+            "Ссылка не похожа на ссылку встречи Яндекс Телемоста (/j/<номер>), Microsoft Teams (/l/meetup-join/…, /meet/<номер>) или Nextcloud Talk (/call/<токен>): {raw}"
         ));
     }
     Ok(u.to_string())
@@ -670,6 +822,14 @@ pub fn room_from_url(raw: &str) -> String {
     match platform_from_url(raw) {
         Platform::Telemost => telemost_room_from_url(&u),
         Platform::Teams => teams_room_from_url(&u),
+        Platform::Nextcloud => {
+            let token = nextcloud_token_from_path(u.path());
+            if token.is_empty() {
+                String::new()
+            } else {
+                format!("nextcloud_{token}")
+            }
+        }
     }
 }
 
@@ -1061,6 +1221,7 @@ fn detect_end_screen(sess: &mut Session, platform: Platform) -> Option<&'static 
     let texts: &[&str] = match platform {
         Platform::Telemost => END_TEXTS,
         Platform::Teams => END_TEXTS_TEAMS,
+        Platform::Nextcloud => NC_END_TEXTS,
     };
     if eval_any_text(sess, texts).is_some() {
         return Some("meeting_ended");
@@ -1495,6 +1656,192 @@ fn teams_after_join_mute(sess: &mut Session) {
     }
 }
 
+const NC_TOP_JOIN_SELECTORS: &[&str] = &[
+    ".top-bar button.join-call",
+    ".top-bar .join-call .start-call-button--split",
+    ".top-bar .join-call button",
+    "button.join-call",
+    ".join-call .start-call-button--split",
+    ".join-call button",
+];
+
+/// В Nextcloud Talk имя гостя вводится в модальном окне GuestWelcomeWindow (#textField + .submit-button),
+/// затем нужно нажать «Join call» (иногда сначала открывается окно настроек устройств с той же кнопкой).
+fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<()> {
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs_f64(opts.join_timeout_sec.max(1.0));
+    let mut found = false;
+    let mut last_name_attempt: Option<Instant> = None;
+    while Instant::now() < deadline {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем до подключения к встрече".to_string(), "signal"));
+        }
+        sess.drain();
+        if let Some(text) = eval_any_text(sess, NC_BLOCKERS) {
+            return Err((format!("Nextcloud Talk сообщает: {text}"), "join_failed"));
+        }
+        if eval_has_like(sess, NC_NAME_SELECTORS, &[]) {
+            let due = last_name_attempt
+                .as_ref()
+                .map(|t| t.elapsed() > ms(2500))
+                .unwrap_or(true);
+            if due {
+                let fill_expr = format!(
+                    "_h.fillFirst({}, {})",
+                    js_arr(NC_NAME_SELECTORS),
+                    js_str(&opts.name)
+                );
+                match sess.eval(&fill_expr) {
+                    Ok(v) if truthy(&v) => log_msg(sess, &format!("Введено имя: {}", opts.name)),
+                    Ok(_) => log_msg(sess, "Поле имени Nextcloud Talk не найдено"),
+                    Err(e) => log_msg(sess, &format!("Не удалось ввести имя: {e}")),
+                }
+                sess.pump(ms(200));
+                if eval_click_like(sess, NC_SUBMIT_SELECTORS, NC_SUBMIT_LABELS) == "clicked" {
+                    log_msg(sess, "Имя гостя отправлено");
+                } else {
+                    log_msg(sess, "Не удалось нажать кнопку подтверждения имени");
+                }
+                last_name_attempt = Some(Instant::now());
+                sess.pump(ms(700));
+            } else {
+                sess.pump(ms(400));
+            }
+            continue;
+        }
+        if eval_has_like(sess, NC_JOIN_SELECTORS, NC_JOIN_LABELS) || eval_has_like(sess, &[".lobby"], &[]) {
+            found = true;
+            break;
+        }
+        sess.pump(ms(400));
+    }
+    if !found {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем до подключения к встрече".to_string(), "signal"));
+        }
+        if opts.debug {
+            dump_buttons(sess);
+        }
+        return Err((
+            format!(
+                "Экран подключения Nextcloud Talk не найден за {} с — возможно, изменился интерфейс Talk, ссылка недоступна или требуется вход в аккаунт Nextcloud",
+                opts.join_timeout_sec
+            ),
+            "join_failed",
+        ));
+    }
+    log_msg(sess, "Экран подключения Nextcloud Talk найден");
+
+    // Нажимаем «Join call» (при показе настроек устройств — кнопку внутри них). Повторно не спамим.
+    let deadline = Instant::now() + ms(15000);
+    let mut clicked_top = false;
+    let mut clicked_media = false;
+    while Instant::now() < deadline {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем до подключения к встрече".to_string(), "signal"));
+        }
+        sess.drain();
+        if let Some(st) = get_status(sess) {
+            if st_in_call(&st) {
+                return Ok(());
+            }
+        }
+        if eval_has_like(sess, &[".lobby"], &[]) {
+            log_msg(sess, "Ожидание допуска в зале ожидания Nextcloud Talk…");
+            return Ok(());
+        }
+        if eval_has_like(sess, NC_MEDIA_JOIN_SELECTORS, NC_JOIN_LABELS) {
+            if !clicked_media {
+                if eval_click_like(sess, NC_MEDIA_JOIN_SELECTORS, NC_JOIN_LABELS) == "clicked" {
+                    clicked_media = true;
+                    log_msg(sess, "Нажато «Присоединиться к звонку» (настройки устройств)");
+                    sess.pump(ms(1000));
+                    continue;
+                }
+            }
+            sess.pump(ms(400));
+            continue;
+        }
+        if !clicked_top && eval_has_like(sess, NC_TOP_JOIN_SELECTORS, NC_JOIN_LABELS) {
+            if eval_click_like(sess, NC_TOP_JOIN_SELECTORS, NC_JOIN_LABELS) == "clicked" {
+                clicked_top = true;
+                log_msg(sess, "Нажато «Присоединиться к звонку», ждём соединения…");
+                sess.pump(ms(1000));
+                continue;
+            }
+        }
+        sess.pump(ms(400));
+    }
+    if clicked_top || clicked_media {
+        Ok(())
+    } else {
+        Err((
+            "Не удалось нажать кнопку подключения Nextcloud Talk".to_string(),
+            "join_failed",
+        ))
+    }
+}
+
+/// После входа в Nextcloud Talk убедиться, что микрофон (и камера) выключены.
+fn nextcloud_ensure_media_off(sess: &mut Session) -> StepResult<()> {
+    let mic_deadline = Instant::now() + ms(5000);
+    let mut mic_state = 0u8; // 0 — неизвестно, 1 — выключен, 2 — включён
+    while Instant::now() < mic_deadline {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем".to_string(), "signal"));
+        }
+        if eval_has_like(sess, &[], NC_MIC_OFF_LABELS) {
+            mic_state = 1;
+            break;
+        }
+        if eval_has_like(sess, &[], NC_MIC_ON_LABELS) {
+            mic_state = 2;
+            break;
+        }
+        sess.pump(ms(250));
+    }
+    if mic_state == 2 {
+        if eval_click_like(sess, NC_MIC_SELECTORS, NC_MIC_ON_LABELS) != "clicked" {
+            return Err((
+                "Не удалось нажать «Выключить микрофон» после входа в Nextcloud Talk — останавливаем запись, чтобы не отправлять звук"
+                    .to_string(),
+                "join_failed",
+            ));
+        }
+        sess.pump(ms(500));
+        if eval_has_like(sess, &[], NC_MIC_OFF_LABELS) {
+            log_msg(sess, "Микрофон выключен после входа в Nextcloud Talk");
+        } else {
+            return Err((
+                "Не удалось подтвердить выключение микрофона после входа в Nextcloud Talk — останавливаем запись"
+                    .to_string(),
+                "join_failed",
+            ));
+        }
+    } else if mic_state == 1 {
+        log_msg(sess, "Микрофон выключен (Nextcloud Talk)");
+    } else {
+        log_msg(
+            sess,
+            "Внимание: не удалось определить состояние микрофона в Nextcloud Talk (он должен быть выключен настройками до входа)",
+        );
+    }
+
+    if eval_has_like(sess, &[], NC_VIDEO_ON_LABELS) {
+        if eval_click_like(sess, NC_VIDEO_SELECTORS, NC_VIDEO_ON_LABELS) == "clicked" {
+            sess.pump(ms(400));
+            if eval_has_like(sess, &[], NC_VIDEO_OFF_LABELS) {
+                log_msg(sess, "Камера выключена (Nextcloud Talk)");
+            } else {
+                log_msg(sess, "Внимание: не удалось подтвердить выключение камеры в Nextcloud Talk");
+            }
+        }
+    } else if eval_has_like(sess, &[], NC_VIDEO_OFF_LABELS) {
+        log_msg(sess, "Камера уже выключена (Nextcloud Talk)");
+    }
+    Ok(())
+}
+
 /// Ждём подключения к звонку; Err — если не дождались (JoinError / WaitingRoomError).
 fn wait_connected(sess: &mut Session, opts: &RunOptions, platform: Platform) -> StepResult<Value> {
     let clicked_at = Instant::now();
@@ -1524,6 +1871,11 @@ fn wait_connected(sess: &mut Session, opts: &RunOptions, platform: Platform) -> 
                 ));
             }
         }
+        if platform == Platform::Nextcloud {
+            if let Some(text) = eval_any_text(sess, NC_BLOCKERS) {
+                return Err((format!("Nextcloud Talk сообщает: {text}"), "join_failed"));
+            }
+        }
         if !retried && clicked_at.elapsed() > ms(6000) {
             if platform == Platform::Teams {
                 if eval_has_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS) {
@@ -1532,6 +1884,13 @@ fn wait_connected(sess: &mut Session, opts: &RunOptions, platform: Platform) -> 
                         sess.pump(ms(400));
                     }
                     if eval_click_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS) == "clicked" {
+                        log_msg(sess, "Кнопка подключения всё ещё на экране — пробуем нажать ещё раз");
+                    }
+                }
+            } else if platform == Platform::Nextcloud {
+                if eval_has_like(sess, NC_JOIN_SELECTORS, NC_JOIN_LABELS) {
+                    retried = true;
+                    if eval_click_like(sess, NC_JOIN_SELECTORS, NC_JOIN_LABELS) == "clicked" {
                         log_msg(sess, "Кнопка подключения всё ещё на экране — пробуем нажать ещё раз");
                     }
                 }
@@ -1552,19 +1911,26 @@ fn wait_connected(sess: &mut Session, opts: &RunOptions, platform: Platform) -> 
     if opts.debug {
         dump_buttons(sess);
     }
-    let still_prejoin = if platform == Platform::Teams {
-        eval_has_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS)
-    } else {
-        sess.try_eval(&e_info(JOIN_SELECTORS, JOIN_LABELS))
+    let still_prejoin = match platform {
+        Platform::Teams => eval_has_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS),
+        Platform::Nextcloud => eval_has_like(sess, NC_JOIN_SELECTORS, NC_JOIN_LABELS),
+        Platform::Telemost => sess
+            .try_eval(&e_info(JOIN_SELECTORS, JOIN_LABELS))
             .map(|v| v.is_object())
-            .unwrap_or(false)
+            .unwrap_or(false),
     };
     if still_prejoin {
         return Err((
-            if platform == Platform::Teams {
-                "Не удалось войти во встречу Microsoft Teams: кнопка подключения всё ещё на экране".to_string()
-            } else {
-                "Не удалось войти во встречу: кнопка подключения всё ещё на экране".to_string()
+            match platform {
+                Platform::Teams => {
+                    "Не удалось войти во встречу Microsoft Teams: кнопка подключения всё ещё на экране".to_string()
+                }
+                Platform::Nextcloud => {
+                    "Не удалось войти во встречу Nextcloud Talk: кнопка подключения всё ещё на экране".to_string()
+                }
+                Platform::Telemost => {
+                    "Не удалось войти во встречу: кнопка подключения всё ещё на экране".to_string()
+                }
             },
             "join_failed",
         ));
@@ -1739,10 +2105,13 @@ fn run_in_session(
     match platform {
         Platform::Telemost => prejoin_steps(sess, opts)?,
         Platform::Teams => teams_prejoin_steps(sess, opts)?,
+        Platform::Nextcloud => nextcloud_prejoin_steps(sess, opts)?,
     }
     let first_status = wait_connected(sess, opts, platform)?;
-    if platform == Platform::Teams {
-        teams_after_join_mute(sess);
+    match platform {
+        Platform::Teams => teams_after_join_mute(sess),
+        Platform::Nextcloud => nextcloud_ensure_media_off(sess)?,
+        Platform::Telemost => {}
     }
     let join_epoch_ms = crate::recorder::now_ms();
     let ctx_info = first_status

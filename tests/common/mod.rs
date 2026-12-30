@@ -16,6 +16,7 @@ use std::time::Duration;
 const SHELL_HTML: &str = include_str!("../fixtures/mock_shell.html");
 const PREJOIN_HTML: &str = include_str!("../fixtures/mock_prejoin.html");
 const TEAMS_HTML: &str = include_str!("../fixtures/mock_teams.html");
+const NEXTCLOUD_HTML: &str = include_str!("../fixtures/mock_nextcloud.html");
 
 pub struct MockTelemost {
     pub port: u16,
@@ -57,6 +58,10 @@ impl MockTelemost {
 
     pub fn teams_url(&self) -> String {
         format!("http://127.0.0.1:{}/meet/1234567890123?p=mockpass", self.port)
+    }
+
+    pub fn nextcloud_url(&self) -> String {
+        format!("http://127.0.0.1:{}/call/nc123456", self.port)
     }
 
     pub fn states(&self) -> Vec<Value> {
@@ -127,6 +132,9 @@ fn handle_connection(mut stream: TcpStream, states: Arc<Mutex<Vec<Value>>>) -> s
     }
     if path.starts_with("/meet/") || path.starts_with("/l/meetup-join/") {
         return respond(&mut stream, "200 OK", "text/html; charset=utf-8", TEAMS_HTML.as_bytes());
+    }
+    if path.contains("/call/") {
+        return respond(&mut stream, "200 OK", "text/html; charset=utf-8", NEXTCLOUD_HTML.as_bytes());
     }
     if let Some(name) = path.strip_prefix("/audio/") {
         if matches!(name, "anna.wav" | "boris.wav" | "chen.wav") {

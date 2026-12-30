@@ -51,6 +51,25 @@
     CFG.platform === 'teams' ||
     /(^|\.)teams\.(microsoft|live)\.(com|us)$/i.test(HOSTNAME) ||
     /(^|\.)teams\.cloud\.microsoft$/i.test(HOSTNAME);
+  var IS_NEXTCLOUD = CFG.platform === 'nextcloud';
+
+  // Nextcloud Talk при входе в звонок включает микрофон и камеру, если в BrowserStorage
+  // (localStorage Nextcloud) нет флагов audioDisabled_<token>/videoDisabled_<token>.
+  // Выставляем их до загрузки скриптов Talk, чтобы бот входил с выключенными устройствами.
+  if (IS_NEXTCLOUD) {
+    try {
+      var ncPathMatch = String((root.location && root.location.pathname) || '').match(/\/call\/([^/?#]+)/i);
+      var ncToken = '';
+      if (ncPathMatch) {
+        try { ncToken = decodeURIComponent(ncPathMatch[1]); } catch (_) { ncToken = ncPathMatch[1]; }
+      }
+      if (ncToken) {
+        var ncScope = 'nextcloud_per_' + root.btoa('talk') + '_';
+        root.localStorage.setItem(ncScope + 'audioDisabled_' + ncToken, 'true');
+        root.localStorage.setItem(ncScope + 'videoDisabled_' + ncToken, 'true');
+      }
+    } catch (_) {}
+  }
 
   // ---------------------------------------------------------------------------------------------
   // Чтение ростера и говорящего из DOM Телемоста
@@ -498,9 +517,107 @@
     };
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Чтение ростера и говорящего из DOM Nextcloud Talk (веб-клиент)
+  // ---------------------------------------------------------------------------------------------
+
+  var NC_HANGUP_SELECTORS = [
+    '.bottom-bar .leave-call',
+    'button.leave-call',
+    '.leave-call',
+  ];
+
+  function ncHasVisible(doc, selectors) {
+    for (var s = 0; s < selectors.length; s++) {
+      var list;
+      try { list = doc.querySelectorAll(selectors[s]); } catch (_) { continue; }
+      for (var i = 0; i < list.length; i++) {
+        if (shown(list[i])) return true;
+      }
+    }
+    return false;
+  }
+
+  function ncInCall(doc) {
+    return ncHasVisible(doc, NC_HANGUP_SELECTORS);
+  }
+
+  function createNextcloudRosterReader(options) {
+    options = options || {};
+    var selfName = options.selfName || '';
+    var fallbackKeys = new WeakMap();
+    var fallbackCounter = 0;
+
+    function keyFor(tile) {
+      var attr = '';
+      try {
+        attr = (tile.getAttribute('data-tile-session-id') || tile.getAttribute('id') || '').trim();
+      } catch (_) {}
+      if (attr) return attr;
+      var known = fallbackKeys.get(tile);
+      if (!known) {
+        fallbackCounter += 1;
+        known = 'nc-tile-' + fallbackCounter;
+        fallbackKeys.set(tile, known);
+      }
+      return known;
+    }
+
+    return function readNextcloudRoster(doc) {
+      if (!ncInCall(doc)) return { inCall: false };
+      var tiles;
+      try { tiles = doc.querySelectorAll('.video-container'); } catch (_) { tiles = []; }
+      var byKey = new Map();
+      var ordered = [];
+      var speakingKeys = new Set();
+      for (var i = 0; i < tiles.length; i++) {
+        var tile = tiles[i];
+        try {
+          if (tile.classList && tile.classList.contains('videoContainer-dummy')) continue;
+        } catch (_) {}
+        if (!shown(tile)) continue;
+        var name = '';
+        try {
+          var nameEl = tile.querySelector('.participant-name');
+          if (nameEl) name = teamsNorm(nameEl.textContent);
+        } catch (_) {}
+        if (!name) {
+          try { name = teamsNorm(tile.getAttribute('aria-label')); } catch (_) {}
+        }
+        if (!name) continue;
+        var key = keyFor(tile);
+        var isSpeaking = false;
+        try {
+          if (tile.classList && tile.classList.contains('speaking')) isSpeaking = true;
+          if (!isSpeaking && tile.querySelector('.participant-name--active')) isSpeaking = true;
+        } catch (_) {}
+        var participant = byKey.get(key);
+        if (!participant) {
+          participant = { id: 'nc-' + key, name: name, isSelf: false };
+          byKey.set(key, participant);
+          ordered.push({ key: key, participant: participant });
+        }
+        if (isSpeaking) speakingKeys.add(key);
+      }
+
+      var participants = [{ id: 'nextcloud-self', name: selfName || 'Вы', isSelf: true }];
+      var speakingIds = [];
+      for (var j = 0; j < ordered.length; j++) {
+        var item = ordered[j];
+        participants.push(item.participant);
+        if (speakingKeys.has(item.key)) speakingIds.push(item.participant.id);
+      }
+      // Если два участника с одинаковым именем (включая бота) — не подписываем говорящего.
+      var uniqueNames = new Set(participants.map(function (x) { return x.name; }));
+      if (uniqueNames.size !== participants.length) speakingIds = [];
+      return { inCall: true, participants: participants, speakingIds: speakingIds };
+    };
+  }
+
   root.__tmBotExports = {
     createRosterReader: createRosterReader,
     createTeamsRosterReader: createTeamsRosterReader,
+    createNextcloudRosterReader: createNextcloudRosterReader,
   };
 
   if (CFG.testMode) {
@@ -758,7 +875,9 @@
 
   var readRoster = IS_TEAMS
     ? createTeamsRosterReader({ selfName: CFG.selfName })
-    : createRosterReader({ selfName: CFG.selfName });
+    : IS_NEXTCLOUD
+      ? createNextcloudRosterReader({ selfName: CFG.selfName })
+      : createRosterReader({ selfName: CFG.selfName });
   var lastRosterSig = null;
   var lastRosterEmitAt = 0;
 

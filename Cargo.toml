@@ -3,7 +3,7 @@ name = "telemost-bot"
 version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Портативный бот для Яндекс Телемоста и Microsoft Teams: подключается по ссылке, записывает встречу, расшифровывает речь по спикерам (TinyASR) в Markdown"
+description = "Портативный бот для Яндекс Телемоста, Microsoft Teams и Nextcloud Talk: подключается по ссылке, записывает встречу, расшифровывает речь по спикерам (TinyASR) в Markdown"
 build = "build.rs"
 
 [[bin]]

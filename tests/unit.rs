@@ -444,6 +444,27 @@ fn render_markdown_teams_platform_heading() {
 }
 
 #[test]
+fn render_markdown_nextcloud_platform_heading() {
+    let assignments = vec![TrackAssignment {
+        key: "t1".to_string(),
+        index: 1,
+        speaker: "Анна Петрова".to_string(),
+        mapped_name: Some("Анна Петрова".to_string()),
+        confidence: 1.0,
+        votes: [("Анна Петрова".to_string(), 12u32)].into_iter().collect(),
+        voiced_frames: 12,
+        silent: false,
+    }];
+    let mut res = sample_result(vec![], "tracks", assignments);
+    res.platform = "nextcloud".to_string();
+    res.url = "https://cloud.example.com/call/AbC123x".to_string();
+    let md = res.render_markdown();
+    assert!(md.starts_with("# Расшифровка встречи в Nextcloud Talk"), "{md}");
+    assert!(md.contains("интерфейсе Nextcloud Talk"), "{md}");
+    assert_eq!(res.to_json()["platform"], "nextcloud");
+}
+
+#[test]
 fn render_markdown_without_speech_and_silent_track() {
     let md = sample_result(vec![], "mixed", vec![]).render_markdown();
     assert!(md.contains("Речь не распознана"));

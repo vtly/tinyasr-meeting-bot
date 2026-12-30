@@ -76,6 +76,17 @@ fn validate_meeting_url_accepts_telemost_and_rejects_aliens() {
     assert!(validate_meeting_url("http://127.0.0.1:8080/meet/123", true).is_ok());
     assert_eq!(platform_from_url("http://127.0.0.1:8080/meet/123"), Platform::Teams);
     assert_eq!(platform_from_url("http://127.0.0.1:8080/j/123"), Platform::Telemost);
+
+    // Nextcloud Talk: self-hosted домен + /call/<токен> (в т.ч. index.php и подкаталог установки).
+    let nc = "https://cloud.example.com/call/AbC123x";
+    assert!(validate_meeting_url(nc, false).is_ok());
+    assert_eq!(platform_from_url(nc), Platform::Nextcloud);
+    assert_eq!(telemost_bot::telemost::room_from_url(nc), "nextcloud_AbC123x");
+    assert!(validate_meeting_url("https://example.org/nextcloud/index.php/call/token_42", false).is_ok());
+    assert_eq!(platform_from_url("https://example.org/nextcloud/index.php/call/token_42"), Platform::Nextcloud);
+    assert!(validate_meeting_url("https://example.org/not-a-call", false).is_err());
+    assert!(validate_meeting_url("http://127.0.0.1:8080/call/nc123456", true).is_ok());
+    assert_eq!(platform_from_url("http://127.0.0.1:8080/call/nc123456"), Platform::Nextcloud);
 }
 
 #[test]
@@ -283,4 +294,94 @@ fn browser_mock_teams_e2e_records_and_transcribes_meeting() {
     let json: Value =
         serde_json::from_str(&fs::read_to_string(res.json_path.as_ref().unwrap()).unwrap()).unwrap();
     assert_eq!(json["platform"], "teams");
+}
+
+#[test]
+fn browser_mock_nextcloud_e2e_records_and_transcribes_meeting() {
+    if find_browser(None).is_err() {
+        eprintln!("пропуск: Chromium-совместимый браузер не найден");
+        return;
+    }
+    if AsrEngine::load(&ModelOptions::default()).is_err() {
+        eprintln!("пропуск: модели TinyASR недоступны");
+        return;
+    }
+    let mock = MockTelemost::start();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut log = |msg: &str| eprintln!("[join-nextcloud] {msg}");
+
+    let ropts = RunOptions {
+        url: mock.nextcloud_url(),
+        name: "Тест-бот".to_string(),
+        out_dir: tmp.path().join("sessions"),
+        headed: false,
+        debug: false,
+        browser: None,
+        max_duration_sec: 120.0,
+        alone_timeout_sec: 30.0,
+        empty_timeout_sec: 60.0,
+        waiting_room_timeout_sec: 30.0,
+        join_timeout_sec: 20.0,
+        allow_local: true,
+        extra_browser_args: Vec::new(),
+    };
+    let outcome = run_join(&ropts, &mut log).expect("run_join nextcloud");
+    let meta = &outcome.meta;
+
+    assert_eq!(meta["platform"], "nextcloud");
+    assert_eq!(meta["endedReason"], "meeting_ended");
+    assert_eq!(meta["botName"], "Тест-бот");
+    let tracks = meta["tracks"].as_array().expect("tracks");
+    assert_eq!(tracks.len(), 2, "должно быть записано 2 дорожки (Анна и Boris)");
+    for tr in tracks {
+        assert!(
+            tr["frames"].as_u64().unwrap_or(0) > 20,
+            "в дорожке {} слишком мало кадров: {}",
+            tr["key"],
+            tr["frames"]
+        );
+    }
+
+    let states = mock.states();
+    let joined = states
+        .iter()
+        .find(|s| s["phase"] == "joined")
+        .unwrap_or_else(|| panic!("страница Nextcloud Talk не сообщила о входе: {states:?}"));
+    assert_eq!(joined["name"], "Тест-бот");
+    assert_eq!(joined["audioDisabled"], true, "микрофон должен быть выключен до входа (BrowserStorage)");
+    assert_eq!(joined["videoDisabled"], true, "камера должна быть выключена до входа (BrowserStorage)");
+    assert!(states.iter().any(|s| s["phase"] == "ended"), "симуляция не дошла до конца");
+
+    let seen = meta["participantsSeen"].as_array().cloned().unwrap_or_default();
+    assert!(seen.iter().any(|v| v == "Анна Петрова"), "ростер Nextcloud Talk: {seen:?}");
+    assert!(seen.iter().any(|v| v == "Boris Ivanov"), "ростер Nextcloud Talk: {seen:?}");
+
+    let events = telemost_bot::session::read_jsonl(&outcome.session_dir.join("events.jsonl"));
+    let states_ev: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["type"] == "state" && e["inCall"] == true)
+        .collect();
+    assert!(states_ev.len() >= 2, "в событиях нет снимков состояния звонка Nextcloud Talk");
+    assert!(
+        states_ev.iter().any(|e| !e["speakingIds"].as_array().map(|a| a.is_empty()).unwrap_or(true)),
+        "индикатор говорящего Nextcloud Talk ни разу не сработал"
+    );
+
+    let topts = TranscribeOptions::default();
+    let mut progress = |m: &str| eprintln!("[asr] {m}");
+    let res = transcribe_session(&outcome.session_dir, &topts, &mut progress).expect("transcribe nextcloud");
+    assert_eq!(res.lang, "ru");
+    assert_eq!(res.diarization.mode, "tracks");
+    let mut speakers = res.speakers.clone();
+    speakers.sort();
+    assert_eq!(speakers, vec!["Boris Ivanov".to_string(), "Анна Петрова".to_string()]);
+
+    let md = fs::read_to_string(res.markdown_path.as_ref().unwrap()).expect("transcript.md");
+    assert!(md.starts_with("# Расшифровка встречи в Nextcloud Talk"), "заголовок:\n{md}");
+    assert!(md.contains("Анна Петрова") && md.contains("Boris Ivanov"));
+    assert!(md.to_lowercase().contains("добрый день"), "не распознана реплика Анны:\n{md}");
+    assert!(md.contains("интерфейсе Nextcloud Talk"), "примечание о платформе:\n{md}");
+    let json: Value =
+        serde_json::from_str(&fs::read_to_string(res.json_path.as_ref().unwrap()).unwrap()).unwrap();
+    assert_eq!(json["platform"], "nextcloud");
 }

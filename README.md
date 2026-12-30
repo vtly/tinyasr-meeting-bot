@@ -6,12 +6,13 @@
 [![macOS 12+](https://img.shields.io/badge/macOS-12%2B%20universal-000000.svg?logo=apple&logoColor=white)](#быстрый-старт-на-macos)
 [![ASR: TinyASR](https://img.shields.io/badge/ASR-TinyASR-ffcc00.svg)](https://huggingface.co/TelegramMessenger/TinyASR)
 
-**Бот для Яндекс Телемоста и Microsoft Teams на Rust — портативный exe для Windows 10 и приложение для macOS.**
+**Бот для Яндекс Телемоста, Microsoft Teams и Nextcloud Talk на Rust — портативный exe для Windows 10 и приложение для macOS.**
 Подключается гостем к встрече по ссылке, записывает звук участников по отдельным дорожкам,
 распознаёт речь **по выступающим** моделью [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)
 и сохраняет расшифровку в **Markdown** и JSON. Поддерживаются ссылки Телемоста
-(`telemost.yandex.ru/j/…`) и Microsoft Teams (`teams.microsoft.com/l/meetup-join/…`,
-`teams.live.com/meet/…`, `teams.cloud.microsoft/…`).
+(`telemost.yandex.ru/j/…`), Microsoft Teams (`teams.microsoft.com/l/meetup-join/…`,
+`teams.live.com/meet/…`, `teams.cloud.microsoft/…`) и Nextcloud Talk на любом self-hosted
+Nextcloud (`https://cloud.example.com/call/<токен>`, в т.ч. с `/index.php/` и подкаталогом установки).
 
 - **Windows 10 x64:** один исполняемый файл `telemost-bot.exe` (~46 МБ) — консольный бот с интерактивным
   режимом при запуске двойным кликом.
@@ -26,6 +27,7 @@
 ```bat
 telemost-bot.exe run "https://telemost.yandex.ru/j/12345678901234" --name "Бот-секретарь"
 telemost-bot.exe run "https://teams.microsoft.com/l/meetup-join/19%3ameeting_…/0?context=…" --name "Бот-секретарь"
+telemost-bot.exe run "https://cloud.example.com/call/AbC123x" --name "Бот-секретарь"
 ```
 
 Пример результата — [`examples/example-transcript.md`](examples/example-transcript.md).
@@ -53,12 +55,16 @@ telemost-bot.exe run "https://teams.microsoft.com/l/meetup-join/19%3ameeting_…
 
 - **Портативность.** Windows: `telemost-bot.exe` + встроенные модели — ничего не устанавливается и не пишется
   в реестр. macOS: self-contained `.app` в `.dmg` (drag-and-drop в «Программы») с графическим интерфейсом.
-- **Подключение по ссылке** — вход гостем в **Яндекс Телемост** и **Microsoft Teams** (веб-клиент):
-  имя бота, обработка онбординг-попапов и «Продолжить в браузере», зал ожидания и экран завершения встречи.
-  Бот дожидается инициализации кнопок устройств, выключает микрофон и камеру до входа и **не подключается**,
-  если выключение микрофона не подтвердилось. В Teams бот также выбирает источник звука «Computer audio»
-  (иначе Teams не присылает аудио), подтверждает окно «Продолжить без звука и видео» и глушит вывод
-  браузера (`--mute-audio`), чтобы звук встречи не шёл в динамики и не создавал эхо.
+- **Подключение по ссылке** — вход гостем в **Яндекс Телемост**, **Microsoft Teams** и **Nextcloud Talk**
+  (веб-клиент): имя бота, обработка онбординг-попапов и «Продолжить в браузере», зал ожидания и экран
+  завершения встречи. Бот дожидается инициализации кнопок устройств, выключает микрофон и камеру до входа
+  и **не подключается**, если выключение микрофона не подтвердилось. В Teams бот также выбирает источник
+  звука «Computer audio» (иначе Teams не присылает аудио), подтверждает окно «Продолжить без звука и видео».
+  В Nextcloud Talk бот заполняет имя гостя в окне `GuestWelcomeWindow`, выставляет флаги
+  `audioDisabled_<token>`/`videoDisabled_<token>` в BrowserStorage до входа (чтобы Talk не включал
+  микрофон и камеру), нажимает «Join call» (в т.ч. внутри окна настроек устройств) и проверяет, что
+  микрофон/камера выключены после входа. Вывод браузера во всех платформах заглушен (`--mute-audio`),
+  чтобы звук встречи не шёл в динамики и не создавал эхо.
 - **Запись без эха и дублей** — звук берётся из WebRTC-дорожек через WebAudio, а не с микрофона/динамиков;
   в Teams при наличии общего серверного микса `mainAudio…` дублирующая дорожка отбрасывается при расшифровке,
   а проприетарный WASM-кодек Teams отключается перехватом `/config/vN/…`, чтобы дорожки оставались Opus.
@@ -273,8 +279,10 @@ transcript.json      то же самое в машинном виде (блок
 2. **Кто говорит — из интерфейса.** `capture-init.js` каждые 250 мс читает плитки участников:
    в Телемосте — `[data-video-root="true"] video` и зелёную рамку `::after` (`rgb(29, 204, 102)`),
    в Teams — плитки `[data-stream-type][data-tid]` и голосовую обводку `[data-tid="voice-level-stream-outline"]`
-   (класс `vdi-frame-occlusion` / изменение inline-стиля при речи). Своя плитка не учитывается;
-   при одинаковых именах участников говорящий не подписывается. Снимки пишутся в `events.jsonl` (heartbeat раз в 5 с).
+   (класс `vdi-frame-occlusion` / изменение inline-стиля при речи),
+   в Nextcloud Talk — плитки `.video-container` с именем в `.participant-name` и классом `.speaking`
+   (или `.participant-name--active`); своя плитка добавляется как `isSelf`. При одинаковых именах
+   участников говорящий не подписывается. Снимки пишутся в `events.jsonl` (heartbeat раз в 5 с).
 3. **Дорожка → имя.** Для каждой дорожки берутся кадры, где её RMS выше порога речи (`0.008`) и она громче
    остальных дорожек; в середине такого кадра смотрим, кого интерфейс показывает говорящим (ровно одного).
    Имя побеждает, если набрало ≥ 4 кадров и ≥ 50 % голосов; иначе спикер подписывается «Спикер N».
@@ -302,7 +310,15 @@ transcript.json      то же самое в машинном виде (блок
   зарегистрированных участников, запись не начнётся; бот не обходит ограничения доступа;
 - интерфейс веб-клиента Teams часто меняется: селекторы собраны по `data-tid`/`aria-label` и текстам
   RU/EN, но при обновлении Teams отдельные элементы могут перестать находиться (запускайте с `--debug --headed`
-  и смотрите лог). Имя бота в Teams должно состоять из букв, цифр, пробела и символов `- ' . _ @`.
+  и смотрите лог). Имя бота в Teams должно состоять из букв, цифр, пробела и символов `- ' . _ @`;
+- в Nextcloud Talk поддерживаются публичные ссылки вида `https://<ваш-nextcloud>/call/<токен>` (в т.ч.
+  с `/index.php/` и подкаталогом установки) и вход гостем без аккаунта Nextcloud. Если разговор доступен
+  только участникам Nextcloud, включена обязательная авторизация или модератор не впускает бота из зала
+  ожидания, запись не начнётся; бот не обходит ограничения доступа. Для self-hosted сервера с
+  самоподписанным HTTPS-сертификатом браузер может не открыть страницу — используйте валидный сертификат;
+- Nextcloud Talk — self-hosted решение на разных версиях: селекторы опираются на классы Vue-компонентов
+  Talk (`.video-container`, `.participant-name`, `.join-call`, `.submit-button`, `.leave-call`), но при
+  сильном обновлении Talk отдельные элементы могут измениться — проверяйте с `--debug --headed`.
 
 ## Языки и модели
 
@@ -385,7 +401,9 @@ cargo test                       # 26 модульных + 3 интеграци�
   «Подключиться» → запись двух дорожек → экран «Вы покинули встречу» → TinyASR → `transcript.md` с
   правильными спикерами и репликами; для Teams — `Continue`/прекейдж → имя, микрофон и камера off →
   «Computer audio» → «Join now» → окно «Continue without audio or video» → запись дорожек → заголовок
-  «в Microsoft Teams» в `transcript.md`;
+  «в Microsoft Teams» в `transcript.md`; для Nextcloud Talk — имя гостя → «Join call» → окно настроек
+  устройств → запись дорожек → заголовок «в Nextcloud Talk» и проверка флагов `audioDisabled`/`videoDisabled`
+  в BrowserStorage;
 - дополнительно вручную проверено на **живой встрече в Телемосте** (macOS, Google Chrome, 28.12.2026):
   вход гостем по ссылке, ожидание инициализации кнопок устройств и выключение микрофона/камеры до входа,
   ростер участников, индикатор говорящего, запись и расшифровка речи удалённого участника (второй участник
@@ -425,7 +443,7 @@ src/
   session.rs                 формат сессии, чтение, WAV, микс
 assets/capture-init.js       внедряемый в страницу скрипт: перехват WebRTC, WebAudio-граф, чтение ростера
 tests/
-  unit.rs, e2e.rs            тесты; tests/common/mod.rs — мок-Телемост и мок-Teams (HTTP-сервер); tests/fixtures/ — страницы (в т.ч. mock_teams.html) и TTS-речь
+  unit.rs, e2e.rs            тесты; tests/common/mod.rs — мок-Телемост, мок-Teams и мок-Nextcloud Talk (HTTP-сервер); tests/fixtures/ — страницы (в т.ч. mock_teams.html, mock_nextcloud.html) и TTS-речь
 scripts/
   fetch_assets.py            скачивает модели TinyASR в models/ и исходники tinyasr в vendor/tinyasr
   build_windows.sh           сборка/кросс-сборка telemost-bot.exe и упаковка zip в dist/
@@ -443,6 +461,9 @@ examples/example-transcript.md  пример transcript.md
 
 ## Частые проблемы
 
+- **Nextcloud Talk: «Экран подключения Nextcloud Talk не найден»** — проверьте ссылку вида
+  `https://<сервер>/call/<токен>`, что сервер доступен из браузера и страница открывается гостем;
+  при необходимости запустите с `--debug --headed`.
 - **Teams: «Экран подключения Microsoft Teams не найден»** — проверьте, что ссылка открывается в браузере
   гостем (без обязательного входа в аккаунт Microsoft), и запустите с `--debug --headed`. Если Teams
   показывает окно «Продолжить без звука и видео» — бот закрывает его сам; если имя бота содержит недопустимые
