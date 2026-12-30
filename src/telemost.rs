@@ -1829,8 +1829,20 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
                     Ok(_) => log_msg(sess, "Поле имени Nextcloud Talk не найдено"),
                     Err(e) => log_msg(sess, &format!("Не удалось ввести имя: {e}")),
                 }
-                sess.pump(ms(250));
-                match eval_click_like(sess, NC_SUBMIT_SELECTORS, NC_SUBMIT_LABELS).as_str() {
+                // Vue обновляет состояние кнопки асинхронно: ждём, пока «Сохранить имя и
+                // присоединиться» станет активной, и только тогда нажимаем (до ~2 с).
+                let mut submit_res = String::from("missing");
+                for attempt in 0..20 {
+                    submit_res = eval_click_like(sess, NC_SUBMIT_SELECTORS, NC_SUBMIT_LABELS);
+                    if submit_res == "clicked" {
+                        break;
+                    }
+                    if submit_res == "missing" && attempt >= 5 {
+                        break;
+                    }
+                    sess.pump(ms(100));
+                }
+                match submit_res.as_str() {
                     "clicked" => log_msg(sess, "Имя гостя отправлено"),
                     "disabled" => log_msg(
                         sess,
