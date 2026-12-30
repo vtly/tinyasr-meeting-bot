@@ -321,6 +321,10 @@ const NC_NAME_SELECTORS: &[&str] = &[
     "#textField",
     "input.username-form__input",
     ".modal__content input[type=\"text\"]",
+    ".modal__content input:not([type])",
+    "[role=\"dialog\"] input[type=\"text\"]",
+    "[role=\"dialog\"] input:not([type])",
+    ".modal__content input",
     "input[placeholder*=\"Guest\" i]",
     "input[placeholder*=\"Гость\" i]",
     "input[placeholder*=\"имя\" i]",
@@ -331,9 +335,18 @@ const NC_SUBMIT_SELECTORS: &[&str] = &[
     "button.submit-button",
     ".submit-button",
     ".modal__content button[type=\"submit\"]",
+    ".modal__content button.primary",
+    "[role=\"dialog\"] button.primary",
+];
+const NC_MEDIA_NAME_SELECTORS: &[&str] = &[
+    ".media-settings input.username-form__input",
+    ".media-settings input[placeholder*=\"Guest\" i]",
+    ".media-settings input[placeholder*=\"Гость\" i]",
+    ".media-settings input[type=\"text\"]",
 ];
 const NC_SUBMIT_LABELS: &[&str] = &[
     "Submit name and join",
+    "Укажите имя и присоединитесь",
     "Подтвердить имя и присоединиться",
     "Отправить имя и присоединиться",
     "Submit",
@@ -347,7 +360,9 @@ const NC_JOIN_SELECTORS: &[&str] = &[
     ".top-bar button.join-call",
     ".top-bar .join-call .start-call-button--split",
     ".top-bar .join-call button",
+    "#call_button",
     "button.join-call",
+    "[class*=\"join-call\"] button",
     ".join-call .start-call-button--split",
     ".join-call button",
 ];
@@ -356,6 +371,7 @@ const NC_MEDIA_JOIN_SELECTORS: &[&str] = &[
     ".media-settings .join-call .start-call-button--split",
     ".media-settings .join-call button",
     ".media-settings .action-button.join-call",
+    ".media-settings #call_button",
 ];
 const NC_JOIN_LABELS: &[&str] = &[
     "Join call",
@@ -365,16 +381,21 @@ const NC_JOIN_LABELS: &[&str] = &[
     "Начать звонок",
     "Начать вызов",
     "Подключиться к звонку",
+    "Подключиться к вызову",
 ];
 const NC_MIC_ON_LABELS: &[&str] = &[
     "Mute audio",
     "Mute audio (M)",
+    "Отключить звук",
+    "Отключить звук (M)",
     "Выключить микрофон",
     "Выключить микрофон (M)",
 ];
 const NC_MIC_OFF_LABELS: &[&str] = &[
     "Unmute audio",
     "Unmute audio (M)",
+    "Включить звук",
+    "Включить звук (M)",
     "Включить микрофон",
     "Включить микрофон (M)",
 ];
@@ -402,18 +423,31 @@ const NC_BLOCKERS: &[&str] = &[
     "Conversation not found",
     "This conversation does not exist",
     "The conversation you are looking for does not exist",
+    "Guests are not allowed to join this conversation",
     "You are not allowed to join this conversation",
     "You are not allowed to join this call",
     "You have been removed from this conversation",
     "You were removed from this conversation",
     "Разговор не найден",
+    "Обсуждение не найдено",
     "Этот разговор не существует",
+    "Это обсуждение не существует",
+    "Гостям не разрешено присоединяться к этому обсуждению",
     "Вам не разрешено присоединиться к этому разговору",
     "Вам не разрешено присоединиться к этому звонку",
     "Вас удалили из этого разговора",
 ];
+const NC_PASSWORD_TEXTS: &[&str] = &[
+    "This conversation is password-protected",
+    "Это обсуждение защищено паролем",
+    "Этот разговор защищён паролем",
+    "Этот разговор защищен паролем",
+    "The password is wrong",
+    "Неверный пароль",
+];
 const NC_END_TEXTS: &[&str] = &[
     "You have left the call",
+    "You left the call",
     "You can rejoin the call or close this page.",
     "Rejoin call",
     "Call ended",
@@ -423,6 +457,9 @@ const NC_END_TEXTS: &[&str] = &[
     "You were removed from this call",
     "You have been removed from this conversation",
     "Вы покинули звонок",
+    "Вы покинули вызов",
+    "Вызов завершён",
+    "Вызов завершен",
     "Вы можете снова присоединиться к звонку или закрыть эту страницу.",
     "Присоединиться к звонку снова",
     "Звонок завершён",
@@ -1660,13 +1697,83 @@ const NC_TOP_JOIN_SELECTORS: &[&str] = &[
     ".top-bar button.join-call",
     ".top-bar .join-call .start-call-button--split",
     ".top-bar .join-call button",
+    ".top-bar #call_button",
+    "#call_button",
     "button.join-call",
+    "[class*=\"join-call\"] button",
     ".join-call .start-call-button--split",
     ".join-call button",
 ];
 
+/// Понятные ошибки для страниц Nextcloud, на которых Talk не может показать экран подключения:
+/// редирект на вход, страница «не найдено», защита разговора паролем.
+fn nextcloud_page_failure(sess: &mut Session) -> Option<String> {
+    let path = sess
+        .try_eval("location.pathname")
+        .and_then(|v| v.as_str().map(|s| s.to_ascii_lowercase()))
+        .unwrap_or_default();
+    if path == "/login"
+        || path.ends_with("/login")
+        || path.contains("/login/")
+        || path.contains("/login.php")
+    {
+        return Some(
+            "Nextcloud перенаправил на страницу входа. Бот подключается только гостем — нужна публичная \
+             гостевая ссылка вида https://<сервер>/call/<токен> (разговор должен быть публичным и \
+             допускать гостей без входа в аккаунт Nextcloud)"
+                .to_string(),
+        );
+    }
+    if path.contains("not-found") {
+        return Some(
+            "Nextcloud Talk сообщает, что разговор не найден (проверьте ссылку и что разговор не удалён)"
+                .to_string(),
+        );
+    }
+    if eval_has_like(
+        sess,
+        &["#talk-guest-auth", "form.public-share__form input[name=\"password\"]"],
+        &[],
+    ) || eval_any_text(sess, NC_PASSWORD_TEXTS).is_some()
+    {
+        return Some(
+            "Разговор Nextcloud Talk защищён паролем — бот не умеет вводить пароль. Снимите пароль с \
+             публичной ссылки в настройках разговора Nextcloud Talk"
+                .to_string(),
+        );
+    }
+    if eval_has_like(sess, &["#user", "input[name=\"user\"]"], &[])
+        && eval_has_like(sess, &["#password", "input[name=\"password\"]"], &[])
+    {
+        return Some(
+            "Nextcloud показывает форму входа — нужна публичная гостевая ссылка /call/<токен> без \
+             обязательной авторизации"
+                .to_string(),
+        );
+    }
+    None
+}
+
+fn nextcloud_page_diag(sess: &mut Session) -> String {
+    let href = sess
+        .try_eval("location.href")
+        .and_then(|v| v.as_str().map(|s| s.to_string()))
+        .unwrap_or_default();
+    let title = sess
+        .try_eval("document.title")
+        .and_then(|v| v.as_str().map(|s| s.to_string()))
+        .unwrap_or_default();
+    let snippet = sess
+        .try_eval("(document.body && document.body.innerText ? document.body.innerText.replace(/\\s+/g, ' ').trim().slice(0, 240) : '')")
+        .and_then(|v| v.as_str().map(|s| s.to_string()))
+        .unwrap_or_default();
+    format!("Адрес: {href}; заголовок: «{title}»; текст на странице: «{snippet}»")
+}
+
 /// В Nextcloud Talk имя гостя вводится в модальном окне GuestWelcomeWindow (#textField + .submit-button),
 /// затем нужно нажать «Join call» (иногда сначала открывается окно настроек устройств с той же кнопкой).
+/// Если звонок уже идёт (conversation.hasCall), GuestWelcomeWindow не показывается — имя гостя тогда
+/// вводится уже в окне настроек устройств (SetGuestUsername) перед нажатием «Join call».
 fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<()> {
     let start = Instant::now();
     let deadline = start + Duration::from_secs_f64(opts.join_timeout_sec.max(1.0));
@@ -1677,6 +1784,9 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
             return Err(("Остановлено пользователем до подключения к встрече".to_string(), "signal"));
         }
         sess.drain();
+        if let Some(msg) = nextcloud_page_failure(sess) {
+            return Err((msg, "join_failed"));
+        }
         if let Some(text) = eval_any_text(sess, NC_BLOCKERS) {
             return Err((format!("Nextcloud Talk сообщает: {text}"), "join_failed"));
         }
@@ -1709,7 +1819,10 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
             }
             continue;
         }
-        if eval_has_like(sess, NC_JOIN_SELECTORS, NC_JOIN_LABELS) || eval_has_like(sess, &[".lobby"], &[]) {
+        if eval_has_like(sess, NC_JOIN_SELECTORS, NC_JOIN_LABELS)
+            || eval_has_like(sess, &[".lobby"], &[])
+            || eval_has_like(sess, &[".leave-call"], &[])
+        {
             found = true;
             break;
         }
@@ -1722,9 +1835,10 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
         if opts.debug {
             dump_buttons(sess);
         }
+        let diag = nextcloud_page_diag(sess);
         return Err((
             format!(
-                "Экран подключения Nextcloud Talk не найден за {} с — возможно, изменился интерфейс Talk, ссылка недоступна или требуется вход в аккаунт Nextcloud",
+                "Экран подключения Nextcloud Talk не найден за {} с — возможно, изменился интерфейс Talk, ссылка недоступна или требуется вход в аккаунт Nextcloud. {diag}",
                 opts.join_timeout_sec
             ),
             "join_failed",
@@ -1736,22 +1850,43 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
     let deadline = Instant::now() + ms(15000);
     let mut clicked_top = false;
     let mut clicked_media = false;
+    let mut media_name_filled = false;
     while Instant::now() < deadline {
         if STOP_REQUESTED.load(Ordering::Relaxed) {
             return Err(("Остановлено пользователем до подключения к встрече".to_string(), "signal"));
         }
         sess.drain();
+        if let Some(msg) = nextcloud_page_failure(sess) {
+            return Err((msg, "join_failed"));
+        }
         if let Some(st) = get_status(sess) {
             if st_in_call(&st) {
                 return Ok(());
             }
         }
+        if eval_has_like(sess, &[".leave-call"], &[]) {
+            return Ok(());
+        }
         if eval_has_like(sess, &[".lobby"], &[]) {
             log_msg(sess, "Ожидание допуска в зале ожидания Nextcloud Talk…");
             return Ok(());
         }
-        if eval_has_like(sess, NC_MEDIA_JOIN_SELECTORS, NC_JOIN_LABELS) {
-            if !clicked_media {
+        // Окно настроек устройств: если звонок уже идёт, здесь же вводится имя гостя
+        // (SetGuestUsername), без него кнопка «Join call» остаётся неактивной.
+        if eval_has_like(sess, &[".media-settings"], &[]) {
+            if !media_name_filled && eval_has_like(sess, NC_MEDIA_NAME_SELECTORS, &[]) {
+                let fill_expr = format!(
+                    "_h.fillFirst({}, {})",
+                    js_arr(NC_MEDIA_NAME_SELECTORS),
+                    js_str(&opts.name)
+                );
+                if sess.eval(&fill_expr).ok().map(|v| truthy(&v)).unwrap_or(false) {
+                    media_name_filled = true;
+                    log_msg(sess, &format!("Введено имя гостя в настройках Nextcloud Talk: {}", opts.name));
+                    sess.pump(ms(300));
+                }
+            }
+            if eval_has_like(sess, NC_MEDIA_JOIN_SELECTORS, NC_JOIN_LABELS) && !clicked_media {
                 if eval_click_like(sess, NC_MEDIA_JOIN_SELECTORS, NC_JOIN_LABELS) == "clicked" {
                     clicked_media = true;
                     log_msg(sess, "Нажато «Присоединиться к звонку» (настройки устройств)");
@@ -1872,6 +2007,9 @@ fn wait_connected(sess: &mut Session, opts: &RunOptions, platform: Platform) -> 
             }
         }
         if platform == Platform::Nextcloud {
+            if let Some(msg) = nextcloud_page_failure(sess) {
+                return Err((msg, "join_failed"));
+            }
             if let Some(text) = eval_any_text(sess, NC_BLOCKERS) {
                 return Err((format!("Nextcloud Talk сообщает: {text}"), "join_failed"));
             }

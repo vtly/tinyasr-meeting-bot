@@ -60,7 +60,8 @@ telemost-bot.exe run "https://cloud.example.com/call/AbC123x" --name "Бот-с�
   завершения встречи. Бот дожидается инициализации кнопок устройств, выключает микрофон и камеру до входа
   и **не подключается**, если выключение микрофона не подтвердилось. В Teams бот также выбирает источник
   звука «Computer audio» (иначе Teams не присылает аудио), подтверждает окно «Продолжить без звука и видео».
-  В Nextcloud Talk бот заполняет имя гостя в окне `GuestWelcomeWindow`, выставляет флаги
+  В Nextcloud Talk бот заполняет имя гостя в окне `GuestWelcomeWindow` (а если звонок уже идёт и окно
+  не показывается — в поле имени внутри окна настроек устройств), выставляет флаги
   `audioDisabled_<token>`/`videoDisabled_<token>` в BrowserStorage до входа (чтобы Talk не включал
   микрофон и камеру), нажимает «Join call» (в т.ч. внутри окна настроек устройств) и проверяет, что
   микрофон/камера выключены после входа. Вывод браузера во всех платформах заглушен (`--mute-audio`),
@@ -352,7 +353,7 @@ target\release\telemost-bot.exe doctor
 ```bash
 python3 scripts/fetch_assets.py
 ./scripts/build_macos.sh
-# → dist/telemost-bot-0.4.0-macos-universal.dmg (внутри — «Телемост-бот.app»)
+# → dist/telemost-bot-0.4.1-macos-universal.dmg (внутри — «Телемост-бот.app»)
 ```
 
 Скрипт собирает universal-ядро `telemost-bot` (arm64 + x86_64), компилирует SwiftUI-оболочку
@@ -366,7 +367,7 @@ python3 scripts/fetch_assets.py
 # macOS: brew install mingw-w64      Linux (Debian/Ubuntu): sudo apt install gcc-mingw-w64-x86-64
 rustup target add x86_64-pc-windows-gnu
 ./scripts/build_windows.sh
-# → dist/telemost-bot-0.4.0-windows-x64.zip (telemost-bot.exe + README.txt + LICENSE.txt)
+# → dist/telemost-bot-0.4.1-windows-x64.zip (telemost-bot.exe + README.txt + LICENSE.txt)
 ```
 
 Ссылки для кросс-линковки заданы в `.cargo/config.toml`. Готовый exe не требует DLL MinGW: он импортирует
@@ -462,8 +463,11 @@ examples/example-transcript.md  пример transcript.md
 ## Частые проблемы
 
 - **Nextcloud Talk: «Экран подключения Nextcloud Talk не найден»** — проверьте ссылку вида
-  `https://<сервер>/call/<токен>`, что сервер доступен из браузера и страница открывается гостем;
-  при необходимости запустите с `--debug --headed`.
+  `https://<сервер>/call/<токен>`, что сервер доступен из браузера и разговор публичный (гостевой вход
+  разрешён). В тексте ошибки теперь выводится текущий адрес, заголовок и фрагмент текста страницы —
+  по ним видно, если Nextcloud перенаправил на страницу входа, показал «разговор не найден» или требует
+  пароль от публичной ссылки. Ссылки с обязательным входом в аккаунт Nextcloud и разговоры с паролем
+  бот не проходит; при необходимости запустите с `--debug --headed`.
 - **Teams: «Экран подключения Microsoft Teams не найден»** — проверьте, что ссылка открывается в браузере
   гостем (без обязательного входа в аккаунт Microsoft), и запустите с `--debug --headed`. Если Teams
   показывает окно «Продолжить без звука и видео» — бот закрывает его сам; если имя бота содержит недопустимые
