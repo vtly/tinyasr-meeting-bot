@@ -336,7 +336,7 @@ target\release\telemost-bot.exe doctor
 ```bash
 python3 scripts/fetch_assets.py
 ./scripts/build_macos.sh
-# → dist/telemost-bot-0.2.0-macos-universal.dmg (внутри — «Телемост-бот.app»)
+# → dist/telemost-bot-0.3.0-macos-universal.dmg (внутри — «Телемост-бот.app»)
 ```
 
 Скрипт собирает universal-ядро `telemost-bot` (arm64 + x86_64), компилирует SwiftUI-оболочку
@@ -350,7 +350,7 @@ python3 scripts/fetch_assets.py
 # macOS: brew install mingw-w64      Linux (Debian/Ubuntu): sudo apt install gcc-mingw-w64-x86-64
 rustup target add x86_64-pc-windows-gnu
 ./scripts/build_windows.sh
-# → dist/telemost-bot-0.2.0-windows-x64.zip (telemost-bot.exe + README.txt + LICENSE.txt)
+# → dist/telemost-bot-0.3.0-windows-x64.zip (telemost-bot.exe + README.txt + LICENSE.txt)
 ```
 
 Ссылки для кросс-линковки заданы в `.cargo/config.toml`. Готовый exe не требует DLL MinGW: он импортирует
