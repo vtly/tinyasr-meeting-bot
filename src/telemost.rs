@@ -317,19 +317,32 @@ const END_TEXTS_TEAMS: &[&str] = &[
 // Nextcloud Talk (веб-клиент, вход гостем). Классы Vue-компонентов Talk + тексты RU/EN.
 // ---------------------------------------------------------------------------------------------
 
-const NC_NAME_SELECTORS: &[&str] = &[
-    "#textField",
-    "input.username-form__input",
+// Поле имени гостя в GuestWelcomeWindow ищем только внутри модального окна / по #textField,
+// иначе на странице активного звонка под этот селектор могло попасть чужое поле ввода
+// (например, строка поиска или поле сообщения), и бот «вводил имя» не туда.
+const NC_GUEST_MODAL_NAME_SELECTORS: &[&str] = &[
+    ".modal__content #textField",
+    ".modal__content input.username-form__input",
     ".modal__content input[type=\"text\"]",
     ".modal__content input:not([type])",
+    ".modal__content input",
+    "[role=\"dialog\"] #textField",
     "[role=\"dialog\"] input[type=\"text\"]",
     "[role=\"dialog\"] input:not([type])",
+    "[role=\"dialog\"] input",
+    "#textField",
+];
+const NC_NAME_SELECTORS: &[&str] = &[
+    ".modal__content #textField",
+    ".modal__content input.username-form__input",
+    ".modal__content input[type=\"text\"]",
     ".modal__content input",
+    "[role=\"dialog\"] input[type=\"text\"]",
+    "[role=\"dialog\"] input",
+    "#textField",
+    "input.username-form__input",
     "input[placeholder*=\"Guest\" i]",
     "input[placeholder*=\"Гость\" i]",
-    "input[placeholder*=\"имя\" i]",
-    "input[placeholder*=\"name\" i]",
-    "input[type=\"text\"]",
 ];
 const NC_SUBMIT_SELECTORS: &[&str] = &[
     "button.submit-button",
@@ -1790,15 +1803,25 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
         if let Some(text) = eval_any_text(sess, NC_BLOCKERS) {
             return Err((format!("Nextcloud Talk сообщает: {text}"), "join_failed"));
         }
-        if eval_has_like(sess, NC_NAME_SELECTORS, &[]) {
+        // GuestWelcomeWindow определяется по кнопке подтверждения имени и/или полю имени
+        // строго внутри модального окна — обычные input'ы страницы (поиск, чат и т.п.)
+        // не должны приниматься за форму входа гостя.
+        let guest_submit_visible = eval_has_like(sess, NC_SUBMIT_SELECTORS, NC_SUBMIT_LABELS);
+        let guest_modal_input_visible = eval_has_like(sess, NC_GUEST_MODAL_NAME_SELECTORS, &[]);
+        if guest_submit_visible || guest_modal_input_visible {
             let due = last_name_attempt
                 .as_ref()
                 .map(|t| t.elapsed() > ms(2500))
                 .unwrap_or(true);
             if due {
+                let input_selectors: &[&str] = if guest_modal_input_visible {
+                    NC_GUEST_MODAL_NAME_SELECTORS
+                } else {
+                    NC_NAME_SELECTORS
+                };
                 let fill_expr = format!(
                     "_h.fillFirst({}, {})",
-                    js_arr(NC_NAME_SELECTORS),
+                    js_arr(input_selectors),
                     js_str(&opts.name)
                 );
                 match sess.eval(&fill_expr) {
@@ -1806,11 +1829,14 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
                     Ok(_) => log_msg(sess, "Поле имени Nextcloud Talk не найдено"),
                     Err(e) => log_msg(sess, &format!("Не удалось ввести имя: {e}")),
                 }
-                sess.pump(ms(200));
-                if eval_click_like(sess, NC_SUBMIT_SELECTORS, NC_SUBMIT_LABELS) == "clicked" {
-                    log_msg(sess, "Имя гостя отправлено");
-                } else {
-                    log_msg(sess, "Не удалось нажать кнопку подтверждения имени");
+                sess.pump(ms(250));
+                match eval_click_like(sess, NC_SUBMIT_SELECTORS, NC_SUBMIT_LABELS).as_str() {
+                    "clicked" => log_msg(sess, "Имя гостя отправлено"),
+                    "disabled" => log_msg(
+                        sess,
+                        "Кнопка подтверждения имени Nextcloud Talk неактивна — поле имени не заполнилось",
+                    ),
+                    _ => log_msg(sess, "Кнопка подтверждения имени Nextcloud Talk не найдена"),
                 }
                 last_name_attempt = Some(Instant::now());
                 sess.pump(ms(700));
@@ -1819,6 +1845,8 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
             }
             continue;
         }
+        // Активный звонок (GuestWelcomeWindow не показывается): есть кнопка Join call
+        // либо бот уже в звонке/зале ожидания. Имя гостя тогда вводится в окне настроек.
         if eval_has_like(sess, NC_JOIN_SELECTORS, NC_JOIN_LABELS)
             || eval_has_like(sess, &[".lobby"], &[])
             || eval_has_like(sess, &[".leave-call"], &[])
@@ -1850,7 +1878,9 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
     let deadline = Instant::now() + ms(15000);
     let mut clicked_top = false;
     let mut clicked_media = false;
-    let mut media_name_filled = false;
+    let mut media_fill_attempt: Option<Instant> = None;
+    let mut media_name_logged = false;
+    let mut media_disabled_logged = false;
     while Instant::now() < deadline {
         if STOP_REQUESTED.load(Ordering::Relaxed) {
             return Err(("Остановлено пользователем до подключения к встрече".to_string(), "signal"));
@@ -1874,24 +1904,46 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
         // Окно настроек устройств: если звонок уже идёт, здесь же вводится имя гостя
         // (SetGuestUsername), без него кнопка «Join call» остаётся неактивной.
         if eval_has_like(sess, &[".media-settings"], &[]) {
-            if !media_name_filled && eval_has_like(sess, NC_MEDIA_NAME_SELECTORS, &[]) {
+            let name_input_visible = eval_has_like(sess, NC_MEDIA_NAME_SELECTORS, &[]);
+            let need_fill = name_input_visible
+                && media_fill_attempt
+                    .as_ref()
+                    .map(|t| t.elapsed() > ms(1000))
+                    .unwrap_or(true);
+            if need_fill {
                 let fill_expr = format!(
                     "_h.fillFirst({}, {})",
                     js_arr(NC_MEDIA_NAME_SELECTORS),
                     js_str(&opts.name)
                 );
                 if sess.eval(&fill_expr).ok().map(|v| truthy(&v)).unwrap_or(false) {
-                    media_name_filled = true;
-                    log_msg(sess, &format!("Введено имя гостя в настройках Nextcloud Talk: {}", opts.name));
-                    sess.pump(ms(300));
+                    if !media_name_logged {
+                        media_name_logged = true;
+                        log_msg(sess, &format!("Введено имя гостя в настройках Nextcloud Talk: {}", opts.name));
+                    }
                 }
+                media_fill_attempt = Some(Instant::now());
+                sess.pump(ms(300));
+                continue;
             }
             if eval_has_like(sess, NC_MEDIA_JOIN_SELECTORS, NC_JOIN_LABELS) && !clicked_media {
-                if eval_click_like(sess, NC_MEDIA_JOIN_SELECTORS, NC_JOIN_LABELS) == "clicked" {
-                    clicked_media = true;
-                    log_msg(sess, "Нажато «Присоединиться к звонку» (настройки устройств)");
-                    sess.pump(ms(1000));
-                    continue;
+                match eval_click_like(sess, NC_MEDIA_JOIN_SELECTORS, NC_JOIN_LABELS).as_str() {
+                    "clicked" => {
+                        clicked_media = true;
+                        log_msg(sess, "Нажато «Присоединиться к звонку» (настройки устройств)");
+                        sess.pump(ms(1000));
+                        continue;
+                    }
+                    "disabled" => {
+                        if !media_disabled_logged {
+                            media_disabled_logged = true;
+                            log_msg(
+                                sess,
+                                "Кнопка «Join call» в настройках Nextcloud Talk неактивна (проверяем имя гостя)",
+                            );
+                        }
+                    }
+                    _ => {}
                 }
             }
             sess.pump(ms(400));
