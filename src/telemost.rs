@@ -359,11 +359,21 @@ const NC_MEDIA_NAME_SELECTORS: &[&str] = &[
 ];
 const NC_SUBMIT_LABELS: &[&str] = &[
     "Submit name and join",
+    "Сохранить имя и присоединиться",
     "Укажите имя и присоединитесь",
     "Подтвердить имя и присоединиться",
     "Отправить имя и присоединиться",
     "Submit",
     "Подтвердить",
+];
+const NC_GUEST_TEXTS: &[&str] = &[
+    "Enter your name",
+    "Введите ваше имя",
+    "Введите своё имя",
+    "Введите свое имя",
+    "Submit name and join",
+    "Сохранить имя и присоединиться",
+    "Укажите имя и присоединитесь",
 ];
 const NC_JOIN_SELECTORS: &[&str] = &[
     ".media-settings button.join-call",
@@ -513,6 +523,12 @@ fn eval_click_like(sess: &mut Session, selectors: &[&str], labels: &[&str]) -> S
 
 fn eval_has_like(sess: &mut Session, selectors: &[&str], labels: &[&str]) -> bool {
     sess.try_eval(&e_has_like(selectors, labels))
+        .map(|v| truthy(&v))
+        .unwrap_or(false)
+}
+
+fn eval_press_enter(sess: &mut Session, selectors: &[&str]) -> bool {
+    sess.try_eval(&e_press_enter(selectors))
         .map(|v| truthy(&v))
         .unwrap_or(false)
 }
@@ -702,6 +718,25 @@ const PRELUDE: &str = r#"function(){
     try { el.click(); } catch (e) { return 'error'; }
     return 'clicked';
   }
+  function pressEnter(selectors) {
+    const el = firstVisible(selectors || []);
+    if (!el) return false;
+    try { el.focus(); } catch (e) {}
+    try {
+      const view = el.ownerDocument.defaultView || root;
+      const opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, charCode: 13, bubbles: true, cancelable: true };
+      const ev = view.KeyboardEvent ? new view.KeyboardEvent('keydown', opts) : new view.Event('keydown', { bubbles: true, cancelable: true });
+      if (!('key' in ev) || ev.key !== 'Enter') {
+        try { Object.defineProperty(ev, 'key', { value: 'Enter' }); } catch (e) {}
+      }
+      el.dispatchEvent(ev);
+      try {
+        const up = view.KeyboardEvent ? new view.KeyboardEvent('keyup', opts) : new view.Event('keyup', { bubbles: true });
+        el.dispatchEvent(up);
+      } catch (e) {}
+      return true;
+    } catch (e) { return false; }
+  }
   function statusAll() {
     const res = { found: false, inCall: false, participants: [], speakingIds: [], tracks: [], frames: 0, ctxState: null, ctxSampleRate: null, audioErrors: 0, lastError: null };
     const seen = new Set();
@@ -738,7 +773,7 @@ const PRELUDE: &str = r#"function(){
     }
     return out;
   }
-  return { docs, shown, firstVisible, findControl, infoControl, clickControl, hasControl, fillFirst, clickExactButton, allText, visibleText, visibleAnyText, findLike, hasLike, infoLike, clickLike, statusAll, stopAll, dumpButtons };
+  return { docs, shown, firstVisible, findControl, infoControl, clickControl, hasControl, fillFirst, clickExactButton, allText, visibleText, visibleAnyText, findLike, hasLike, infoLike, clickLike, pressEnter, statusAll, stopAll, dumpButtons };
 }()"#;
 
 fn js_arr(items: &[&str]) -> String {
@@ -766,6 +801,9 @@ fn e_any_text(needles: &[&str]) -> String {
 }
 fn e_click_like(selectors: &[&str], labels: &[&str]) -> String {
     format!("_h.clickLike({}, {})", js_arr(selectors), js_arr(labels))
+}
+fn e_press_enter(selectors: &[&str]) -> String {
+    format!("_h.pressEnter({})", js_arr(selectors))
 }
 fn e_has_like(selectors: &[&str], labels: &[&str]) -> String {
     format!("_h.hasLike({}, {})", js_arr(selectors), js_arr(labels))
@@ -1808,7 +1846,12 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
         // не должны приниматься за форму входа гостя.
         let guest_submit_visible = eval_has_like(sess, NC_SUBMIT_SELECTORS, NC_SUBMIT_LABELS);
         let guest_modal_input_visible = eval_has_like(sess, NC_GUEST_MODAL_NAME_SELECTORS, &[]);
-        if guest_submit_visible || guest_modal_input_visible {
+        let guest_textfield_visible = eval_has_like(sess, &["#textField", ".modal__content #textField"], &[]);
+        let guest_text_visible = eval_any_text(sess, NC_GUEST_TEXTS).is_some();
+        if guest_submit_visible
+            || guest_textfield_visible
+            || (guest_modal_input_visible && guest_text_visible)
+        {
             let due = last_name_attempt
                 .as_ref()
                 .map(|t| t.elapsed() > ms(2500))
@@ -1829,26 +1872,50 @@ fn nextcloud_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<
                     Ok(_) => log_msg(sess, "Поле имени Nextcloud Talk не найдено"),
                     Err(e) => log_msg(sess, &format!("Не удалось ввести имя: {e}")),
                 }
-                // Vue обновляет состояние кнопки асинхронно: ждём, пока «Сохранить имя и
-                // присоединиться» станет активной, и только тогда нажимаем (до ~2 с).
+                // Vue обновляет состояние кнопки асинхронно: ждём, пока кнопка подтверждения
+                // станет активной, и нажимаем. Если кнопка не найдена/неактивна — пробуем
+                // подтвердить имя клавишей Enter (в GuestWelcomeWindow есть @keydown.enter).
                 let mut submit_res = String::from("missing");
-                for attempt in 0..20 {
+                let mut enter_sent = false;
+                let mut accepted = false;
+                for attempt in 0..30 {
                     submit_res = eval_click_like(sess, NC_SUBMIT_SELECTORS, NC_SUBMIT_LABELS);
                     if submit_res == "clicked" {
+                        accepted = true;
                         break;
                     }
-                    if submit_res == "missing" && attempt >= 5 {
+                    if !enter_sent && attempt >= 4 {
+                        enter_sent = true;
+                        if eval_press_enter(sess, input_selectors) {
+                            log_msg(sess, "Подтверждаем имя клавишей Enter");
+                        }
+                    }
+                    // Если окно ввода имени уже закрылось — считаем, что имя принято.
+                    let modal_gone = !eval_has_like(sess, NC_SUBMIT_SELECTORS, NC_SUBMIT_LABELS)
+                        && !eval_has_like(sess, NC_GUEST_MODAL_NAME_SELECTORS, &[]);
+                    if modal_gone && attempt >= 2 {
+                        accepted = true;
+                        submit_res = "clicked".to_string();
                         break;
                     }
                     sess.pump(ms(100));
                 }
-                match submit_res.as_str() {
-                    "clicked" => log_msg(sess, "Имя гостя отправлено"),
-                    "disabled" => log_msg(
-                        sess,
-                        "Кнопка подтверждения имени Nextcloud Talk неактивна — поле имени не заполнилось",
-                    ),
-                    _ => log_msg(sess, "Кнопка подтверждения имени Nextcloud Talk не найдена"),
+                if accepted {
+                    log_msg(sess, "Имя гостя отправлено");
+                } else {
+                    match submit_res.as_str() {
+                        "disabled" => log_msg(
+                            sess,
+                            "Кнопка подтверждения имени Nextcloud Talk неактивна — поле имени не заполнилось",
+                        ),
+                        _ => {
+                            let diag = nextcloud_page_diag(sess);
+                            log_msg(
+                                sess,
+                                &format!("Кнопка подтверждения имени Nextcloud Talk не найдена. {diag}"),
+                            );
+                        }
+                    }
                 }
                 last_name_attempt = Some(Instant::now());
                 sess.pump(ms(700));
