@@ -424,7 +424,17 @@ fn render_markdown_contains_metadata_and_blocks() {
 
 #[test]
 fn render_markdown_teams_platform_heading() {
-    let mut res = sample_result(vec![], "tracks", vec![]);
+    let assignments = vec![TrackAssignment {
+        key: "t1".to_string(),
+        index: 1,
+        speaker: "Анна Петрова".to_string(),
+        mapped_name: Some("Анна Петрова".to_string()),
+        confidence: 1.0,
+        votes: [("Анна Петрова".to_string(), 12u32)].into_iter().collect(),
+        voiced_frames: 12,
+        silent: false,
+    }];
+    let mut res = sample_result(vec![], "tracks", assignments);
     res.platform = "teams".to_string();
     res.url = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_test%40thread.v2/0".to_string();
     let md = res.render_markdown();
