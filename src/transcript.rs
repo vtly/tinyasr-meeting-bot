@@ -52,6 +52,7 @@ pub struct DialogueBlock {
 
 pub struct TranscriptResult {
     pub session_dir: PathBuf,
+    pub platform: String, // "telemost" | "teams"
     pub url: String,
     pub room: String,
     pub bot_name: String,
@@ -297,6 +298,7 @@ impl TranscriptResult {
         }
         json!({
             "sessionDir": self.session_dir.to_string_lossy(),
+            "platform": self.platform,
             "url": self.url,
             "room": self.room,
             "botName": self.bot_name,
@@ -344,12 +346,17 @@ impl TranscriptResult {
             Some(name) => format!("{name} (`{}`)", self.lang),
             None => format!("`{}`", self.lang),
         };
+        let is_teams = self.platform == "teams";
+        let platform_name = if is_teams { "Microsoft Teams" } else { "Яндекс Телемосте" };
+        let platform_note = if is_teams { "Microsoft Teams" } else { "Телемоста" };
         let diar_note = if diag.mode == "mixed" {
-            "по индикатору говорящего в интерфейсе (общая дорожка на нескольких участников)".to_string()
+            format!("по индикатору говорящего в интерфейсе {platform_note} (общая дорожка на нескольких участников)")
         } else {
             let mut s = "по отдельным аудиодорожкам участников".to_string();
             if diag.assignments.iter().any(|a| a.named()) {
-                s.push_str("; имена сопоставлены с индикатором говорящего в интерфейсе Телемоста");
+                s.push_str(&format!(
+                    "; имена сопоставлены с индикатором говорящего в интерфейсе {platform_note}"
+                ));
             } else {
                 s.push_str("; индикатор говорящего не сработал — спикеры подписаны по номерам дорожек");
             }
@@ -357,7 +364,7 @@ impl TranscriptResult {
         };
 
         let mut lines: Vec<String> = Vec::new();
-        lines.push("# Расшифровка встречи в Яндекс Телемосте".to_string());
+        lines.push(format!("# Расшифровка встречи в {platform_name}"));
         lines.push(String::new());
         lines.push("| | |".to_string());
         lines.push("|---|---|".to_string());

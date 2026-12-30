@@ -34,6 +34,7 @@
       heartbeatMs: 5000,
       testMode: false,
       debug: false,
+      platform: '',
     },
     root.__tmBotConfig || {}
   );
@@ -41,6 +42,15 @@
   var SR = CFG.sampleRate;
   var CHUNK = CFG.chunkSamples;
   var CHUNK_MS = (CHUNK / SR) * 1000;
+
+  var HOSTNAME = '';
+  try {
+    HOSTNAME = String((root.location && root.location.hostname) || '');
+  } catch (_) {}
+  var IS_TEAMS =
+    CFG.platform === 'teams' ||
+    /(^|\.)teams\.(microsoft|live)\.(com|us)$/i.test(HOSTNAME) ||
+    /(^|\.)teams\.cloud\.microsoft$/i.test(HOSTNAME);
 
   // ---------------------------------------------------------------------------------------------
   // Чтение ростера и говорящего из DOM Телемоста
@@ -159,12 +169,411 @@
     };
   }
 
-  root.__tmBotExports = { createRosterReader: createRosterReader };
+  // ---------------------------------------------------------------------------------------------
+  // Чтение ростера и говорящего из DOM Microsoft Teams (веб-клиент)
+  // ---------------------------------------------------------------------------------------------
+
+  var TEAMS_HANGUP_SELECTORS = [
+    'button[id="hangup-button"]',
+    'button[data-tid="hangup-main-btn"]',
+    'button[aria-label="Leave"]',
+    'button[aria-label="Leave call"]',
+    'button[aria-label*="Leave call" i]',
+    'button[aria-label="Покинуть"]',
+    'button[aria-label="Выйти"]',
+    'button[aria-label*="Покинуть" i]',
+    'button[aria-label*="Выйти из" i]',
+  ];
+  var TEAMS_PARTICIPANT_SELECTORS = [
+    '[data-tid="voice-level-stream-outline"]',
+    '[data-stream-type][data-tid]',
+    '[data-tid*="participant-tile"]',
+    '[data-tid*="participantTile"]',
+    '[data-tid*="video-tile"]',
+    '[data-tid*="videoTile"]',
+    '[data-participant-id]',
+    '[data-user-id]',
+    '[data-object-id]',
+    '[data-acc-element-id]',
+  ];
+  var TEAMS_NAME_SELECTORS = [
+    '[data-tid*="display-name"]',
+    '[data-tid*="participant-name"]',
+    '[data-tid*="user-name"]',
+    'span[title]',
+    'div[title]',
+    '[title]',
+    '.participant-name',
+    '.display-name',
+    '.user-name',
+    '.roster-item-name',
+    '.video-tile-name',
+  ];
+  var TEAMS_CONTROL_WORDS = {
+    mute: 1, unmute: 1, leave: 1, join: 1, chat: 1, people: 1, participants: 1, more: 1,
+    camera: 1, microphone: 1, mic: 1, share: 1, raise: 1, react: 1, settings: 1, close: 1,
+    dismiss: 1, open: 1, show: 1, hide: 1, pin: 1, unpin: 1, pop: 1, out: 1, expand: 1,
+    collapse: 1, stop: 1, start: 1, record: 1, meeting: 1, calling: 1, speaker: 1, audio: 1,
+    video: 1, 'выключить': 1, 'включить': 1, 'покинуть': 1, 'выйти': 1, 'присоединиться': 1,
+    'настройки': 1, 'закрыть': 1, 'открыть': 1, 'показать': 1, 'скрыть': 1, 'участники': 1,
+    'чат': 1, 'поделиться': 1, 'камера': 1, 'микрофон': 1, 'ответить': 1, 'поднять': 1,
+  };
+
+  function teamsNorm(value) {
+    return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  }
+
+  function teamsHasVisible(doc, selectors) {
+    for (var s = 0; s < selectors.length; s++) {
+      var list;
+      try { list = doc.querySelectorAll(selectors[s]); } catch (_) { continue; }
+      for (var i = 0; i < list.length; i++) {
+        if (shown(list[i])) return true;
+      }
+    }
+    return false;
+  }
+
+  function teamsButtonLabel(el) {
+    var text = '';
+    try {
+      text = (el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '');
+    } catch (_) {}
+    return text.replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  function teamsJoinVisible(doc) {
+    if (
+      teamsHasVisible(doc, [
+        'button[data-tid="prejoin-join-button"]',
+        'button[data-tid="join-now-button"]',
+        'input[data-tid="prejoin-display-name-input"]',
+      ])
+    ) {
+      return true;
+    }
+    var buttons;
+    try { buttons = doc.querySelectorAll('button, [role="button"]'); } catch (_) { return false; }
+    for (var i = 0; i < buttons.length; i++) {
+      if (!shown(buttons[i])) continue;
+      var t = teamsButtonLabel(buttons[i]);
+      if (t === 'join now' || t === 'join meeting' || t.indexOf('присоединиться сейчас') !== -1) return true;
+    }
+    return false;
+  }
+
+  function teamsInCall(doc) {
+    if (!teamsHasVisible(doc, TEAMS_HANGUP_SELECTORS)) return false;
+    if (teamsJoinVisible(doc)) return false;
+    return true;
+  }
+
+  function teamsIsControlToken(value) {
+    var t = value.toLowerCase();
+    if (/^(voice-level|video-stream|video-?tile|participant-tile|participanttile|mic[_-]|toggle[_-]|hangup|calling|roster|chat|share|more|leave|join|prejoin|audio|video|raise|react|background|fullscreen)/.test(t)) {
+      return false;
+    }
+    if (/^[a-z0-9._-]+$/.test(t) && /[-_]/.test(t)) return false;
+    if (/^\d+$/.test(t)) return false;
+    if (/^\d{1,2}:\d{2}/.test(t)) return false;
+    return true;
+  }
+
+  function teamsLooksLikeName(value) {
+    var t = teamsNorm(value);
+    if (!t || t.length > 100) return false;
+    if (!/[A-Za-z\u00C0-\u024F\u0400-\u04FF]/.test(t)) return false;
+    if (!teamsIsControlToken(t)) return false;
+    var first = t.toLowerCase().split(/[\s,.:;()]+/)[0];
+    if (TEAMS_CONTROL_WORDS[first]) return false;
+    return true;
+  }
+
+  function teamsDisplayName(raw) {
+    return teamsNorm(raw).replace(/\s*\((you|вы)\)\s*$/i, '');
+  }
+
+  function teamsSelfMatch(raw, selfName) {
+    if (!selfName) return false;
+    var a = teamsNorm(raw).toLowerCase();
+    var b = teamsNorm(selfName).toLowerCase();
+    if (a === b) return true;
+    return teamsDisplayName(raw).toLowerCase() === b;
+  }
+
+  function teamsNameFromRoot(rootEl) {
+    if (!rootEl) return null;
+    var nodes = [];
+    try {
+      if (rootEl.matches && rootEl.matches('[data-stream-type][data-tid]')) nodes.push(rootEl);
+      var streams = rootEl.querySelectorAll('[data-stream-type][data-tid]');
+      for (var i = 0; i < streams.length; i++) nodes.push(streams[i]);
+    } catch (_) {}
+    for (var j = 0; j < nodes.length; j++) {
+      var v = teamsNorm(nodes[j].getAttribute('data-tid'));
+      if (teamsLooksLikeName(v)) return v;
+    }
+    for (var s = 0; s < TEAMS_NAME_SELECTORS.length; s++) {
+      var list = [];
+      try {
+        if (rootEl.matches && rootEl.matches(TEAMS_NAME_SELECTORS[s])) list.push(rootEl);
+      } catch (_) {}
+      try {
+        var found = rootEl.querySelectorAll(TEAMS_NAME_SELECTORS[s]);
+        for (var k = 0; k < found.length; k++) list.push(found[k]);
+      } catch (_) {}
+      for (var n = 0; n < list.length; n++) {
+        var el = list[n];
+        var vals = [];
+        try {
+          vals.push(el.textContent);
+          vals.push(el.getAttribute('title'));
+          vals.push(el.getAttribute('aria-label'));
+        } catch (_) {}
+        for (var m = 0; m < vals.length; m++) {
+          var text = teamsNorm(vals[m]);
+          if (teamsLooksLikeName(text)) return text;
+        }
+      }
+    }
+    var aria = '';
+    try { aria = teamsNorm(rootEl.getAttribute && rootEl.getAttribute('aria-label')); } catch (_) {}
+    if (aria) {
+      var firstPart = teamsNorm(aria.split(/[,|•·]/)[0]);
+      if (teamsLooksLikeName(firstPart)) return firstPart;
+    }
+    var leaves;
+    try { leaves = rootEl.querySelectorAll('*'); } catch (_) { leaves = []; }
+    var checked = 0;
+    for (var li = 0; li < leaves.length && checked < 120; li++) {
+      var leaf = leaves[li];
+      if (leaf.children && leaf.children.length) continue;
+      checked += 1;
+      var leafText = teamsNorm(leaf.textContent);
+      if (teamsLooksLikeName(leafText)) return leafText;
+    }
+    return null;
+  }
+
+  function teamsRootFor(el) {
+    var stream = null;
+    try {
+      if (el.matches && el.matches('[data-stream-type][data-tid]')) stream = el;
+      if (!stream && el.closest) stream = el.closest('[data-stream-type][data-tid]');
+      if (!stream && el.querySelector) stream = el.querySelector('[data-stream-type][data-tid]');
+    } catch (_) {}
+    if (stream) {
+      var stable = null;
+      try {
+        stable = stream.closest(
+          '[data-participant-id], [data-user-id], [data-object-id], [data-acc-element-id]'
+        );
+      } catch (_) {}
+      return stable || stream;
+    }
+    var rootEl = null;
+    try {
+      rootEl = el.closest && el.closest(
+        '[data-participant-id], [data-user-id], [data-object-id], [data-acc-element-id], ' +
+        '[data-tid*="participant-tile"], [data-tid*="participantTile"], [data-tid*="video-tile"], [data-tid*="videoTile"]'
+      );
+    } catch (_) {}
+    return rootEl || el;
+  }
+
+  function teamsHasSpeakingClass(el) {
+    for (var node = el, depth = 0; node && depth < 10; node = node.parentElement, depth++) {
+      try {
+        if (node.classList && node.classList.contains('vdi-frame-occlusion')) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  function teamsAriaSpeaking(el) {
+    if (!el) return false;
+    try {
+      if (el.getAttribute('aria-pressed') === 'true') return true;
+      var attrs = ['aria-label', 'aria-live', 'aria-description'];
+      for (var i = 0; i < attrs.length; i++) {
+        var v = el.getAttribute(attrs[i]);
+        if (!v) continue;
+        if (/speaking|talking|говорит|выступает/i.test(v) && !/not\s+(speaking|talking)|muted|не\s+говорит/i.test(v)) {
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function createTeamsRosterReader(options) {
+    options = options || {};
+    var counter = 0;
+    var newId = options.newId || function () { counter += 1; return 'teams-tile-' + counter; };
+    var selfName = options.selfName || '';
+    var ids = new WeakMap();
+    var outlineStates = new WeakMap();
+    var HOLD_MS = 900;
+
+    function idFor(rootEl, name) {
+      var known = ids.get(rootEl);
+      if (!known || known.name !== name) {
+        known = { name: name, id: newId() };
+        ids.set(rootEl, known);
+      }
+      return known.id;
+    }
+
+    function speaking(rootEl, outline, now) {
+      if (outline && teamsHasSpeakingClass(outline)) return true;
+      if (teamsHasSpeakingClass(rootEl)) return true;
+      if (outline && teamsAriaSpeaking(outline)) return true;
+      if (teamsAriaSpeaking(rootEl)) return true;
+      if (!outline) return false;
+      var style = '';
+      try { style = String(outline.getAttribute('style') || '').replace(/\s+/g, ' ').trim(); } catch (_) {}
+      var st = outlineStates.get(outline);
+      if (!st) {
+        outlineStates.set(outline, { style: style, lastChangeAt: 0 });
+        return false;
+      }
+      if (style !== st.style) {
+        st.style = style;
+        st.lastChangeAt = now;
+        return true;
+      }
+      return st.lastChangeAt > 0 && now - st.lastChangeAt <= HOLD_MS;
+    }
+
+    return function readTeamsRoster(doc) {
+      if (!teamsInCall(doc)) return { inCall: false };
+      var now = Date.now();
+      var candidates = [];
+      for (var s = 0; s < TEAMS_PARTICIPANT_SELECTORS.length; s++) {
+        var list;
+        try { list = doc.querySelectorAll(TEAMS_PARTICIPANT_SELECTORS[s]); } catch (_) { continue; }
+        for (var i = 0; i < list.length; i++) candidates.push(list[i]);
+      }
+      var seen = new Set();
+      var participants = [];
+      var speakingIds = [];
+      for (var c = 0; c < candidates.length; c++) {
+        var el = candidates[c];
+        var rootEl = teamsRootFor(el);
+        if (seen.has(rootEl)) continue;
+        var visible = false;
+        try { visible = shown(rootEl) || shown(el); } catch (_) {}
+        if (!visible) continue;
+        var rawName = teamsNameFromRoot(rootEl) || teamsNameFromRoot(el);
+        if (!rawName) continue;
+        seen.add(rootEl);
+        var name = teamsDisplayName(rawName) || rawName;
+        var isSelf = teamsSelfMatch(rawName, selfName);
+        if (!isSelf) {
+          try {
+            var video = rootEl.querySelector && rootEl.querySelector('video');
+            if (video && mirrored(doc, video)) isSelf = true;
+          } catch (_) {}
+        }
+        var id = idFor(rootEl, name);
+        participants.push({ id: id, name: name, isSelf: isSelf });
+        if (!isSelf) {
+          var outline = null;
+          try {
+            if (rootEl.matches && rootEl.matches('[data-tid="voice-level-stream-outline"]')) outline = rootEl;
+            else if (rootEl.querySelector) outline = rootEl.querySelector('[data-tid="voice-level-stream-outline"]');
+          } catch (_) {}
+          if (!outline && el) {
+            try {
+              if (el.matches && el.matches('[data-tid="voice-level-stream-outline"]')) outline = el;
+              else if (el.querySelector) outline = el.querySelector('[data-tid="voice-level-stream-outline"]');
+            } catch (_) {}
+          }
+          if (speaking(rootEl, outline, now) && speakingIds.indexOf(id) === -1) speakingIds.push(id);
+        }
+      }
+      var uniqueNames = new Set(participants.map(function (p) { return p.name; }));
+      if (uniqueNames.size !== participants.length) speakingIds = [];
+      return { inCall: true, participants: participants, speakingIds: speakingIds };
+    };
+  }
+
+  root.__tmBotExports = {
+    createRosterReader: createRosterReader,
+    createTeamsRosterReader: createTeamsRosterReader,
+  };
 
   if (CFG.testMode) {
     root.__tmBot = { installed: true, testMode: true };
     return;
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // Microsoft Teams: не даём включить проприетарный WASM-кодек (audioWasmCodec), иначе нативные
+  // WebRTC-дорожки не декодируются и запись идёт тишиной. Переключаем кодек обратно на Opus.
+  // ---------------------------------------------------------------------------------------------
+
+  function installTeamsCodecGuard() {
+    try {
+      var origFetch = root.fetch;
+      if (typeof origFetch !== 'function') return;
+      root.fetch = function (input, init) {
+        var pending = origFetch.apply(root, arguments);
+        var url = '';
+        try {
+          url = typeof input === 'string' ? input : (input && input.url) || String(input);
+          url = new URL(url, root.location.href).pathname;
+        } catch (_) {}
+        if (!/^\/config\/v\d+\//i.test(url)) return pending;
+        if (!pending || typeof pending.then !== 'function') return pending;
+        return pending.then(function (res) {
+          try {
+            if (!res || res.status !== 200) return res;
+            return res.clone().text().then(function (text) {
+              var config;
+              try { config = JSON.parse(text); } catch (_) { return res; }
+              var changed = false;
+              (function walk(node, depth) {
+                if (!node || typeof node !== 'object' || depth > 40) return;
+                for (var key in node) {
+                  if (!Object.prototype.hasOwnProperty.call(node, key)) continue;
+                  var child = node[key];
+                  if (!child || typeof child !== 'object') continue;
+                  if (key === 'audioWasmCodec') {
+                    var en = child.enable;
+                    if (en === true || en === 1 || String(en).toLowerCase() === 'true') {
+                      child.enable = false;
+                      changed = true;
+                    }
+                  } else {
+                    walk(child, depth + 1);
+                  }
+                }
+              })(config, 0);
+              if (!changed) return res;
+              var headers = new Headers(res.headers);
+              headers.delete('content-encoding');
+              headers.delete('content-length');
+              var wrapped = new Response(JSON.stringify(config), {
+                status: res.status,
+                statusText: res.statusText,
+                headers: headers,
+              });
+              try {
+                Object.defineProperty(wrapped, 'url', { value: res.url });
+                Object.defineProperty(wrapped, 'redirected', { value: res.redirected });
+              } catch (_) {}
+              return wrapped;
+            }).catch(function () { return res; });
+          } catch (_) {
+            return res;
+          }
+        });
+      };
+    } catch (_) {}
+  }
+
+  if (IS_TEAMS) installTeamsCodecGuard();
 
   // ---------------------------------------------------------------------------------------------
   // Перехват WebRTC и запись дорожек в PCM
@@ -347,7 +756,9 @@
   // Наблюдение за ростером/говорящим
   // ---------------------------------------------------------------------------------------------
 
-  var readRoster = createRosterReader({ selfName: CFG.selfName });
+  var readRoster = IS_TEAMS
+    ? createTeamsRosterReader({ selfName: CFG.selfName })
+    : createRosterReader({ selfName: CFG.selfName });
   var lastRosterSig = null;
   var lastRosterEmitAt = 0;
 

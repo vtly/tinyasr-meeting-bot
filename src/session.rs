@@ -354,6 +354,20 @@ pub fn load_session(session_dir: &Path) -> Result<MeetingSession, String> {
         });
     }
 
+    // Microsoft Teams отдаёт общий серверный микс с id дорожки `mainAudio…` и вдобавок
+    // дублирующую дорожку, звук которой уже есть в миксе. Если микс есть, оставляем только его,
+    // иначе расшифровка задвоится. Для Телемоста и старых сессий поведение не меняется.
+    let platform = meta.get("platform").and_then(|v| v.as_str()).unwrap_or("telemost");
+    if platform == "teams" {
+        let is_main_audio = |rt: &RawTrack| {
+            rt.track_id.to_ascii_lowercase().starts_with("mainaudio")
+                || rt.label.to_ascii_lowercase().starts_with("mainaudio")
+        };
+        if raw_tracks.iter().any(|rt| is_main_audio(rt)) {
+            raw_tracks.retain(|rt| is_main_audio(rt));
+        }
+    }
+
     let mut t0_candidates: Vec<f64> = Vec::new();
     if let Some(j) = meta.get("joinEpochMs").and_then(|v| v.as_f64()) {
         t0_candidates.push(j);

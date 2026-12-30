@@ -345,6 +345,7 @@ fn time_formatting() {
 fn sample_result(blocks: Vec<DialogueBlock>, mode: &'static str, assignments: Vec<TrackAssignment>) -> TranscriptResult {
     TranscriptResult {
         session_dir: PathBuf::from("/tmp/session"),
+        platform: "telemost".to_string(),
         url: "https://telemost.yandex.ru/j/12345678901234".to_string(),
         room: "12345678901234".to_string(),
         bot_name: "Бот-секретарь".to_string(),
@@ -419,6 +420,17 @@ fn render_markdown_contains_metadata_and_blocks() {
     assert!(md.contains("**[01:05] Boris Ivanov:**"));
     assert!(md.contains("Добрый день, коллеги."));
     assert!(md.contains("`audio/t1.wav`"));
+}
+
+#[test]
+fn render_markdown_teams_platform_heading() {
+    let mut res = sample_result(vec![], "tracks", vec![]);
+    res.platform = "teams".to_string();
+    res.url = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_test%40thread.v2/0".to_string();
+    let md = res.render_markdown();
+    assert!(md.starts_with("# Расшифровка встречи в Microsoft Teams"), "{md}");
+    assert!(md.contains("интерфейсе Microsoft Teams"), "{md}");
+    assert_eq!(res.to_json()["platform"], "teams");
 }
 
 #[test]
@@ -572,6 +584,39 @@ fn build_snapshots_ambiguous_names_and_self_speaking() {
     assert!(snaps[0].speaking_names.is_empty());
     assert_eq!(snaps[0].remote_names, vec!["Иван"]);
     assert_eq!(snaps[1].speaking_names, vec!["Анна"]);
+}
+
+#[test]
+fn load_session_teams_prefers_main_audio_mix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let audio = root.join("audio");
+    fs::create_dir_all(&audio).unwrap();
+    let t0 = 1_000_000.0f64;
+    let meta = json!({
+        "version": 1, "platform": "teams",
+        "url": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_test%40thread.v2/0",
+        "room": "teams_test", "botName": "Бот", "joinEpochMs": t0,
+        "timezoneOffsetMin": -180, "durationSec": 1.0, "endedReason": "meeting_ended"
+    });
+    fs::write(root.join("meta.json"), serde_json::to_string(&meta).unwrap()).unwrap();
+
+    let pcm = vec![0u8; CHUNK_SAMPLES * 2];
+    for key in ["t1", "t2"] {
+        fs::write(audio.join(format!("{key}.pcm")), &pcm).unwrap();
+        fs::write(audio.join(format!("{key}.rms.jsonl")), format!("{}\n", json!({"i": 0, "at": t0 as i64, "rms": 0.0}))).unwrap();
+    }
+    let tracks = [
+        json!({"index": 1, "key": "t1", "trackId": "mainAudio-mix", "streamId": "s1", "origin": "track-event", "at": t0 as i64}),
+        json!({"index": 2, "key": "t2", "trackId": "redundant-track", "streamId": "s2", "origin": "track-event", "at": t0 as i64}),
+    ];
+    let text: String = tracks.iter().map(|l| format!("{l}\n")).collect();
+    fs::write(audio.join("tracks.jsonl"), text).unwrap();
+
+    let s = load_session(root).unwrap();
+    assert_eq!(s.tracks.len(), 1, "должен остаться только mainAudio-микс");
+    assert_eq!(s.tracks[0].key, "t1");
+    assert_eq!(s.tracks[0].track_id, "mainAudio-mix");
 }
 
 #[test]

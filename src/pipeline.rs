@@ -250,6 +250,12 @@ pub fn transcribe_session(
 
     let mut result = TranscriptResult {
         session_dir: session.dir.clone(),
+        platform: session
+            .meta
+            .get("platform")
+            .and_then(|v| v.as_str())
+            .unwrap_or("telemost")
+            .to_string(),
         url: session.meta.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         room: session.meta.get("room").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         bot_name: session.meta.get("botName").and_then(|v| v.as_str()).unwrap_or("").to_string(),

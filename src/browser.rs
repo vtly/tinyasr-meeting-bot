@@ -263,7 +263,7 @@ impl LaunchedBrowser {
             format!("--user-data-dir={}", profile_dir.display()),
             "--no-first-run".to_string(),
             "--no-default-browser-check".to_string(),
-            "--disable-features=Translate,TranslateUI".to_string(),
+            "--disable-features=Translate,TranslateUI,ExternalProtocolDialog".to_string(),
             "--lang=ru-RU".to_string(),
             "--use-fake-ui-for-media-stream".to_string(),
             "--use-fake-device-for-media-stream".to_string(),

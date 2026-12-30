@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>Microsoft Teams (mock)</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; }
+  .tile { position: relative; width: 180px; height: 100px; background: #202124; display: inline-block; margin: 4px; color: #fff; }
+  .outline { position: absolute; inset: 0; border: 4px solid transparent; }
+  .outline.vdi-frame-occlusion { border-color: rgb(29, 204, 102); }
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; }
+  #modal > div { background: #fff; padding: 20px; }
+</style></head>
+<body>
+  <div id="prejoin">
+    <input data-tid="prejoin-display-name-input" placeholder="Type your name" type="text" value="" />
+    <button id="mic" data-tid="toggle-mute" aria-label="Mute microphone">Mute microphone</button>
+    <button id="cam" data-tid="toggle-video" aria-label="Turn off camera">Turn off camera</button>
+    <label><input type="radio" name="audio" id="audio-comp" /> Computer audio</label>
+    <label><input type="radio" name="audio" id="audio-none" checked /> Don't use audio</label>
+    <button id="join" data-tid="prejoin-join-button">Join now</button>
+  </div>
+  <div id="modal" role="dialog" aria-modal="true">
+    <div>
+      <p>Are you sure you don't want audio or video?</p>
+      <button id="continue-noav">Continue without audio or video</button>
+    </div>
+  </div>
+  <div id="call-root"></div>
+  <script>
+  (function () {
+    const state = { micMuted: false, camMuted: false, avConfirmed: false };
+    const mic = document.getElementById('mic');
+    const cam = document.getElementById('cam');
+    const report = (data) => fetch('/api/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }).catch(() => {});
+
+    mic.addEventListener('click', () => {
+      state.micMuted = true;
+      mic.setAttribute('aria-label', 'Unmute microphone');
+      mic.textContent = 'Unmute microphone';
+    });
+    cam.addEventListener('click', () => {
+      state.camMuted = true;
+      cam.setAttribute('aria-label', 'Turn on camera');
+      cam.textContent = 'Turn on camera';
+    });
+    document.getElementById('continue-noav').addEventListener('click', () => {
+      state.avConfirmed = true;
+      document.getElementById('modal').style.display = 'none';
+    });
+    document.getElementById('join').addEventListener('click', () => {
+      if (!state.avConfirmed) {
+        document.getElementById('modal').style.display = 'flex';
+        return;
+      }
+      startCall();
+    });
+
+    function startCall() {
+      const nameInput = document.querySelector('[data-tid="prejoin-display-name-input"]');
+      const name = nameInput.value;
+      document.getElementById('prejoin').style.display = 'none';
+      const computerAudio = document.getElementById('audio-comp').checked;
+      report({ phase: 'joined', name: name, micMuted: state.micMuted, camMuted: state.camMuted, computerAudio: computerAudio });
+
+      const root = document.getElementById('call-root');
+      const safeName = String(name).replace(/[<>&"]/g, '');
+      root.innerHTML = `
+        <div id="call-tools">
+          <button id="hangup-button">Leave</button>
+        </div>
+        <div data-participant-id="self" data-tid="participant-tile-self">
+          <div class="tile">
+            <div data-stream-type="Video" data-tid="${safeName} (You)">
+              <div class="outline" data-tid="voice-level-stream-outline" style="height: 0px;"></div>
+            </div>
+            <span title="${safeName} (You)">${safeName} (You)</span>
+          </div>
+        </div>
+        <div data-participant-id="anna" data-tid="participant-tile-anna">
+          <div class="tile">
+            <div data-stream-type="Video" data-tid="Анна Петрова">
+              <div class="outline" id="voice-anna" data-tid="voice-level-stream-outline" style="height: 0px;"></div>
+            </div>
+            <span title="Анна Петрова">Анна Петрова</span>
+          </div>
+        </div>
+        <div data-participant-id="boris" data-tid="participant-tile-boris">
+          <div class="tile">
+            <div data-stream-type="Video" data-tid="Boris Ivanov">
+              <div class="outline" id="voice-boris" data-tid="voice-level-stream-outline" style="height: 0px;"></div>
+            </div>
+            <span title="Boris Ivanov">Boris Ivanov</span>
+          </div>
+        </div>
+        <div data-participant-id="chen" data-tid="participant-tile-chen">
+          <div class="tile">
+            <div data-stream-type="Video" data-tid="Chen Wei">
+              <div class="outline" id="voice-chen" data-tid="voice-level-stream-outline" style="height: 0px;"></div>
+            </div>
+            <span title="Chen Wei">Chen Wei</span>
+          </div>
+        </div>`;
+
+      (async () => {
+        try {
+          const ctx = new AudioContext();
+          await ctx.resume();
+          const participants = [];
+          for (const id of ['anna', 'boris']) {
+            const res = await fetch('/audio/' + id + '.wav');
+            const audio = await ctx.decodeAudioData(await res.arrayBuffer());
+            participants.push({ id: id, audio: audio, dest: ctx.createMediaStreamDestination() });
+          }
+          const pc = new RTCPeerConnection();
+          let t = ctx.currentTime + 1.0;
+          const t0 = t;
+          const plan = [];
+          for (const p of participants) {
+            const start = t, end = t + p.audio.duration;
+            const src = ctx.createBufferSource();
+            src.buffer = p.audio;
+            src.connect(p.dest);
+            setTimeout(() => src.start(), Math.max(0, (start - ctx.currentTime) * 1000));
+            plan.push({ id: p.id, start: start, end: end });
+            t = end + 2.0;
+          }
+          setTimeout(() => {
+            for (const p of participants) {
+              const track = p.dest.stream.getAudioTracks()[0];
+              pc.dispatchEvent(new MediaStreamTrackEvent('track', { track: track, streams: [p.dest.stream] }));
+            }
+          }, Math.max(100, (t0 - ctx.currentTime - 0.4) * 1000));
+          for (const p of plan) {
+            const outline = document.getElementById('voice-' + p.id);
+            setTimeout(() => outline.classList.add('vdi-frame-occlusion'), Math.max(0, (p.start - ctx.currentTime) * 1000));
+            setTimeout(() => outline.classList.remove('vdi-frame-occlusion'), Math.max(0, (p.end - ctx.currentTime) * 1000) + 150);
+          }
+          setTimeout(() => {
+            root.innerHTML = '<div>The meeting has ended</div>';
+            report({ phase: 'ended' });
+          }, Math.max(0, (t - ctx.currentTime) * 1000) + 1500);
+        } catch (e) {
+          report({ phase: 'error', error: String((e && e.stack) || e) });
+        }
+      })();
+    }
+  })();
+  </script>
+</body></html>

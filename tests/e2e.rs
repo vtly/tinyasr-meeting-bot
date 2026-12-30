@@ -11,7 +11,7 @@ use telemost_bot::asr::{AsrEngine, ModelOptions};
 use telemost_bot::browser::find_browser;
 use telemost_bot::pipeline::{transcribe_session, TranscribeOptions};
 use telemost_bot::session::read_wav_pcm;
-use telemost_bot::telemost::{run_join, validate_meeting_url, RunOptions};
+use telemost_bot::telemost::{platform_from_url, run_join, validate_meeting_url, Platform, RunOptions};
 use telemost_bot::transcript::words_to_text;
 
 fn fixture_audio(name: &str) -> std::path::PathBuf {
@@ -61,6 +61,21 @@ fn validate_meeting_url_accepts_telemost_and_rejects_aliens() {
     assert!(validate_meeting_url("http://127.0.0.1:8080/j/123", false).is_err());
     assert!(validate_meeting_url("http://127.0.0.1:8080/j/123", true).is_ok());
     assert_eq!(telemost_bot::telemost::room_from_url("https://telemost.yandex.ru/j/12345678901234?foo=1"), "12345678901234");
+
+    // Microsoft Teams: гостевая ссылка meetup-join, короткая ссылка /meet/ и локальный мок.
+    let teams_join = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc123def456%40thread.v2/0?context=%7b%22Tid%22%3a%22x%22%7d";
+    assert!(validate_meeting_url(teams_join, false).is_ok());
+    assert_eq!(platform_from_url(teams_join), Platform::Teams);
+    assert_eq!(telemost_bot::telemost::room_from_url(teams_join), "teams_abc123def456");
+    let teams_short = "https://teams.live.com/meet/1234567890123?p=abc";
+    assert!(validate_meeting_url(teams_short, false).is_ok());
+    assert_eq!(platform_from_url(teams_short), Platform::Teams);
+    assert_eq!(telemost_bot::telemost::room_from_url(teams_short), "1234567890123");
+    assert!(validate_meeting_url("https://teams.microsoft.com/l/chat/123", false).is_err());
+    assert!(validate_meeting_url("https://example.com/meet/123", false).is_err());
+    assert!(validate_meeting_url("http://127.0.0.1:8080/meet/123", true).is_ok());
+    assert_eq!(platform_from_url("http://127.0.0.1:8080/meet/123"), Platform::Teams);
+    assert_eq!(platform_from_url("http://127.0.0.1:8080/j/123"), Platform::Telemost);
 }
 
 #[test]
@@ -177,4 +192,95 @@ fn browser_mock_e2e_records_and_transcribes_meeting() {
     assert!(outcome.session_dir.join("audio/t1.wav").is_file());
     assert!(res.markdown_path.unwrap().is_file());
     assert!(res.json_path.unwrap().is_file());
+}
+
+#[test]
+fn browser_mock_teams_e2e_records_and_transcribes_meeting() {
+    if find_browser(None).is_err() {
+        eprintln!("пропуск: Chromium-совместимый браузер не найден");
+        return;
+    }
+    if AsrEngine::load(&ModelOptions::default()).is_err() {
+        eprintln!("пропуск: модели TinyASR недоступны");
+        return;
+    }
+    let mock = MockTelemost::start();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut log = |msg: &str| eprintln!("[join-teams] {msg}");
+
+    let ropts = RunOptions {
+        url: mock.teams_url(),
+        name: "Тест-бот".to_string(),
+        out_dir: tmp.path().join("sessions"),
+        headed: false,
+        debug: false,
+        browser: None,
+        max_duration_sec: 120.0,
+        alone_timeout_sec: 30.0,
+        empty_timeout_sec: 60.0,
+        waiting_room_timeout_sec: 30.0,
+        join_timeout_sec: 20.0,
+        allow_local: true,
+        extra_browser_args: Vec::new(),
+    };
+    let outcome = run_join(&ropts, &mut log).expect("run_join teams");
+    let meta = &outcome.meta;
+
+    assert_eq!(meta["platform"], "teams");
+    assert_eq!(meta["endedReason"], "meeting_ended");
+    assert_eq!(meta["botName"], "Тест-бот");
+    let tracks = meta["tracks"].as_array().expect("tracks");
+    assert_eq!(tracks.len(), 2, "должно быть записано 2 дорожки (Анна и Boris)");
+    for tr in tracks {
+        assert!(
+            tr["frames"].as_u64().unwrap_or(0) > 20,
+            "в дорожке {} слишком мало кадров: {}",
+            tr["key"],
+            tr["frames"]
+        );
+    }
+
+    let states = mock.states();
+    let joined = states
+        .iter()
+        .find(|s| s["phase"] == "joined")
+        .unwrap_or_else(|| panic!("страница Teams не сообщила о входе: {states:?}"));
+    assert_eq!(joined["name"], "Тест-бот");
+    assert_eq!(joined["micMuted"], true, "микрофон должен быть выключен до входа");
+    assert_eq!(joined["camMuted"], true, "камера должна быть выключена до входа");
+    assert_eq!(joined["computerAudio"], true, "должен быть выбран звук компьютера");
+    assert!(states.iter().any(|s| s["phase"] == "ended"), "симуляция не дошла до конца");
+
+    let seen = meta["participantsSeen"].as_array().cloned().unwrap_or_default();
+    assert!(seen.iter().any(|v| v == "Анна Петрова"), "ростер Teams: {seen:?}");
+    assert!(seen.iter().any(|v| v == "Boris Ivanov"), "ростер Teams: {seen:?}");
+
+    let events = telemost_bot::session::read_jsonl(&outcome.session_dir.join("events.jsonl"));
+    let states_ev: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["type"] == "state" && e["inCall"] == true)
+        .collect();
+    assert!(states_ev.len() >= 2, "в событиях нет снимков состояния звонка Teams");
+    assert!(
+        states_ev.iter().any(|e| !e["speakingIds"].as_array().map(|a| a.is_empty()).unwrap_or(true)),
+        "индикатор говорящего Teams ни разу не сработал"
+    );
+
+    let topts = TranscribeOptions::default();
+    let mut progress = |m: &str| eprintln!("[asr] {m}");
+    let res = transcribe_session(&outcome.session_dir, &topts, &mut progress).expect("transcribe teams");
+    assert_eq!(res.lang, "ru");
+    assert_eq!(res.diarization.mode, "tracks");
+    let mut speakers = res.speakers.clone();
+    speakers.sort();
+    assert_eq!(speakers, vec!["Boris Ivanov".to_string(), "Анна Петрова".to_string()]);
+
+    let md = fs::read_to_string(res.markdown_path.as_ref().unwrap()).expect("transcript.md");
+    assert!(md.starts_with("# Расшифровка встречи в Microsoft Teams"), "заголовок:\n{md}");
+    assert!(md.contains("Анна Петрова") && md.contains("Boris Ivanov"));
+    assert!(md.to_lowercase().contains("добрый день"), "не распознана реплика Анны:\n{md}");
+    assert!(md.contains("интерфейсе Microsoft Teams"), "примечание о платформе:\n{md}");
+    let json: Value =
+        serde_json::from_str(&fs::read_to_string(res.json_path.as_ref().unwrap()).unwrap()).unwrap();
+    assert_eq!(json["platform"], "teams");
 }

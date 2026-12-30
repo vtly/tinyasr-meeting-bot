@@ -16,7 +16,63 @@ use crate::session::{CHUNK_SAMPLES, SAMPLE_RATE};
 pub static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 const ALLOWED_HOSTS: &[&str] = &["telemost.yandex.ru", "telemost.yandex.com", "telemost.360.yandex.ru"];
+const TEAMS_HOSTS: &[&str] = &[
+    "teams.microsoft.com",
+    "teams.live.com",
+    "teams.cloud.microsoft",
+    "teams.microsoft.us",
+    "gov.teams.microsoft.us",
+];
 const LOCAL_HOSTS: &[&str] = &["127.0.0.1", "localhost"];
+
+/// Видеоплатформа, к которой относится ссылка на встречу.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Telemost,
+    Teams,
+}
+
+impl Platform {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Platform::Telemost => "telemost",
+            Platform::Teams => "teams",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Platform::Telemost => "Яндекс Телемост",
+            Platform::Teams => "Microsoft Teams",
+        }
+    }
+}
+
+/// Определить платформу по ссылке. Для локальных мок-ссылок — по пути (`/meet/…`, `/l/meetup-join/…`).
+pub fn platform_from_url(raw: &str) -> Platform {
+    let Ok(u) = url::Url::parse(raw.trim()) else {
+        return Platform::Telemost;
+    };
+    let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+    if TEAMS_HOSTS.contains(&host.as_str()) {
+        return Platform::Teams;
+    }
+    if LOCAL_HOSTS.contains(&host.as_str()) {
+        let path = u.path();
+        if path.starts_with("/meet/")
+            || path.starts_with("/l/meetup-join/")
+            || path.starts_with("/light-meetings/")
+            || path.starts_with("/dl/launcher/")
+        {
+            return Platform::Teams;
+        }
+    }
+    Platform::Telemost
+}
+
+fn is_local_host(host: &str) -> bool {
+    LOCAL_HOSTS.contains(&host.to_ascii_lowercase().as_str())
+}
 
 const EVAL_TIMEOUT: Duration = Duration::from_secs(8);
 const MEDIA_READY_TIMEOUT_MS: u64 = 15_000;
@@ -67,6 +123,199 @@ const JOIN_BLOCKERS: &[(&str, &str)] = &[
     ),
     ("Ссылка недействительна", "Телемост сообщает: ссылка недействительна"),
 ];
+
+// ---------------------------------------------------------------------------------------------
+// Microsoft Teams (веб-клиент, вход гостем). Селекторы data-tid/aria-label/тексты RU+EN.
+// ---------------------------------------------------------------------------------------------
+
+const TEAMS_CONTINUE_SELECTORS: &[&str] = &[
+    "button[aria-label=\"Continue on this browser\"]",
+    "button[aria-label=\"Join meeting from this browser\"]",
+    "button[aria-label=\"Join on this browser\"]",
+    "button[data-tid=\"join-on-web\"]",
+    "button[data-tid=\"continue-on-web\"]",
+];
+const TEAMS_CONTINUE_LABELS: &[&str] = &[
+    "Continue on this browser",
+    "Continue in this browser",
+    "Join on this browser",
+    "Join meeting from this browser",
+    "Join from browser",
+    "Продолжить в этом браузере",
+    "Продолжить в браузере",
+    "Присоединиться в этом браузере",
+    "Присоединиться в браузере",
+    "Войти в Teams в браузере",
+    "Открыть в браузере",
+];
+const TEAMS_COOKIE_SELECTORS: &[&str] = &["#onetrust-accept-btn-handler", "#accept-recommended-btn-handler"];
+const TEAMS_COOKIE_LABELS: &[&str] = &["Accept all", "Принять все"];
+const TEAMS_AV_MODAL_LABELS: &[&str] = &[
+    "Continue without audio or video",
+    "Continue without audio",
+    "Continue without video",
+    "Продолжить без звука и видео",
+    "Продолжить без аудио и видео",
+    "Продолжить без звука",
+    "Продолжить без видео",
+    "Продолжить без аудио",
+];
+const TEAMS_NAME_SELECTORS: &[&str] = &[
+    "input[data-tid=\"prejoin-display-name-input\"]",
+    "input[placeholder*=\"name\" i]",
+    "input[placeholder*=\"имя\" i]",
+    "input[placeholder*=\"имени\" i]",
+    "input[aria-label*=\"name\" i]",
+    "input[aria-label*=\"имя\" i]",
+    "input[type=\"text\"]",
+];
+const TEAMS_JOIN_SELECTORS: &[&str] = &["button[data-tid=\"prejoin-join-button\"]"];
+const TEAMS_JOIN_LABELS: &[&str] = &[
+    "Join now",
+    "Join meeting",
+    "Join",
+    "Присоединиться сейчас",
+    "Присоединиться",
+    "Участвовать",
+];
+const TEAMS_MIC_ON_LABELS: &[&str] = &[
+    "Mute mic",
+    "Mute microphone",
+    "Mute",
+    "Выключить микрофон",
+    "Отключить микрофон",
+];
+const TEAMS_MIC_OFF_LABELS: &[&str] = &[
+    "Unmute mic",
+    "Unmute microphone",
+    "Unmute",
+    "Включить микрофон",
+];
+const TEAMS_CAM_ON_LABELS: &[&str] = &[
+    "Turn off camera",
+    "Turn camera off",
+    "Turn off video",
+    "Turn video off",
+    "Выключить камеру",
+    "Отключить камеру",
+    "Выключить видео",
+];
+const TEAMS_CAM_OFF_LABELS: &[&str] = &[
+    "Turn on camera",
+    "Turn camera on",
+    "Turn on video",
+    "Turn video on",
+    "Включить камеру",
+    "Включить видео",
+];
+const TEAMS_COMPUTER_AUDIO_LABELS: &[&str] = &[
+    "Computer audio",
+    "Use computer audio",
+    "Computer audio or video",
+    "Аудиосистема",
+    "Звук компьютера",
+    "Звук с компьютера",
+    "Компьютерная аудиосистема",
+    "Использовать звук компьютера",
+];
+const TEAMS_SPEAKER_ON_LABELS: &[&str] = &[
+    "Turn speaker on",
+    "Speaker is off",
+    "Включить динамик",
+    "Динамик выключен",
+];
+const TEAMS_DENY_TEXTS: &[&str] = &[
+    "Sorry, but you were denied",
+    "You were denied entry",
+    "Admission denied",
+    "Entry denied",
+    "Request denied",
+    "Access denied",
+    "К сожалению, вам отказано",
+    "Вам отказано во входе",
+    "Отказано в доступе",
+    "Доступ запрещён",
+    "Доступ запрещен",
+    "Вам отказали",
+];
+const TEAMS_JOIN_FAIL_TEXTS: &[&str] = &[
+    "Unable to join",
+    "Connection failed",
+    "Join failed",
+    "Не удалось присоединиться",
+    "Не удалось подключиться",
+    "Ошибка подключения",
+];
+const TEAMS_JOIN_BLOCKERS: &[&str] = &[
+    "Sorry, we couldn't find the meeting",
+    "Sorry, we couldn't find the meeting you're looking for",
+    "This meeting link is invalid",
+    "The meeting link is invalid",
+    "This meeting has expired",
+    "Не удалось найти собрание",
+    "Не удается найти собрание",
+    "Недействительная ссылка на собрание",
+    "Срок действия ссылки истек",
+];
+const END_TEXTS_TEAMS: &[&str] = &[
+    "The meeting has ended",
+    "This meeting has ended",
+    "Meeting has been ended",
+    "Call ended",
+    "You've been removed from this meeting",
+    "You’ve been removed from this meeting",
+    "You have been removed from this meeting",
+    "Removed from meeting",
+    "Meeting ended",
+    "Connection lost",
+    "You left the meeting",
+    "Встреча завершена",
+    "Собрание завершено",
+    "Звонок завершен",
+    "Звонок завершён",
+    "Вы покинули встречу",
+    "Вы вышли из встречи",
+    "Вас удалили из встречи",
+    "Вы были удалены из встречи",
+    "Соединение потеряно",
+    "Встреча окончена",
+    "Собрание окончено",
+];
+
+fn is_microsoft_login_host(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    matches!(
+        h.as_str(),
+        "login.microsoftonline.com" | "login.live.com" | "login.microsoft.com" | "account.live.com"
+    ) || h.ends_with(".login.microsoftonline.com")
+}
+
+/// Символы, которые Teams не принимает в имени гостя (кнопка «Join now» остаётся неактивной).
+pub fn teams_display_name_disallowed(name: &str) -> Vec<char> {
+    name.chars()
+        .filter(|c| !(c.is_alphanumeric() || *c == ' ' || "-'._@".contains(*c)))
+        .collect()
+}
+
+fn eval_any_text(sess: &mut Session, needles: &[&str]) -> Option<String> {
+    match sess.try_eval(&e_any_text(needles)) {
+        Some(Value::String(s)) if !s.is_empty() => Some(s),
+        _ => None,
+    }
+}
+
+fn eval_click_like(sess: &mut Session, selectors: &[&str], labels: &[&str]) -> String {
+    match sess.try_eval(&e_click_like(selectors, labels)) {
+        Some(Value::String(s)) => s,
+        _ => "missing".to_string(),
+    }
+}
+
+fn eval_has_like(sess: &mut Session, selectors: &[&str], labels: &[&str]) -> bool {
+    sess.try_eval(&e_has_like(selectors, labels))
+        .map(|v| truthy(&v))
+        .unwrap_or(false)
+}
 
 pub fn reason_label(reason: &str) -> &'static str {
     match reason {
@@ -181,6 +430,78 @@ const PRELUDE: &str = r#"function(){
     return docs().map(function(d) { try { return d.body ? d.body.innerText : ''; } catch (e) { return ''; } }).join('\n');
   }
   function visibleText(needle) { return allText().indexOf(needle) !== -1; }
+  function visibleAnyText(needles) {
+    const hay = allText().toLowerCase();
+    for (const needle of (needles || [])) {
+      const n = String(needle || '').toLowerCase();
+      if (n && hay.indexOf(n) !== -1) return needle;
+    }
+    return null;
+  }
+  function normText(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase(); }
+  function labelMatches(value, label) {
+    const v = normText(value);
+    const l = normText(label);
+    if (!v || !l) return false;
+    if (v === l) return true;
+    if (v.indexOf(l) === 0) {
+      const next = v.charAt(l.length);
+      if (' ([:—-·'.indexOf(next) !== -1) return true;
+    }
+    return false;
+  }
+  function attrTexts(el) {
+    const out = [];
+    try { out.push(el.textContent || ''); } catch (e) {}
+    for (const a of ['aria-label', 'title', 'data-tooltip', 'value']) {
+      try { const v = el.getAttribute(a); if (v) out.push(v); } catch (e) {}
+    }
+    return out;
+  }
+  function matchesLabels(el, labels) {
+    for (const label of (labels || [])) {
+      for (const t of attrTexts(el)) if (labelMatches(t, label)) return true;
+    }
+    return false;
+  }
+  function findLike(selectors, labels) {
+    const bySel = firstVisible(selectors || []);
+    if (bySel) return bySel;
+    const query = 'button, [role="button"], [role="radio"], [role="switch"], [role="menuitem"], [role="option"], input, label';
+    for (const label of (labels || [])) {
+      for (const doc of docs()) {
+        let list; try { list = doc.querySelectorAll(query); } catch (e) { continue; }
+        for (const el of list) {
+          if (!shown(el)) continue;
+          if (matchesLabels(el, [label])) return el;
+        }
+      }
+    }
+    return null;
+  }
+  function hasLike(selectors, labels) { return !!findLike(selectors, labels); }
+  function infoLike(selectors, labels) {
+    const el = findLike(selectors, labels);
+    if (!el) return null;
+    let disabled = false;
+    try { disabled = !!(el.disabled || el.getAttribute('aria-disabled') === 'true'); } catch (e) {}
+    return {
+      text: (el.textContent || '').trim().slice(0, 80),
+      testid: el.getAttribute('data-testid') || el.getAttribute('data-tid') || '',
+      title: el.getAttribute('title') || el.getAttribute('aria-label') || '',
+      disabled: disabled,
+    };
+  }
+  function clickLike(selectors, labels) {
+    const el = findLike(selectors, labels);
+    if (!el) return 'missing';
+    let disabled = false;
+    try { disabled = !!(el.disabled || el.getAttribute('aria-disabled') === 'true'); } catch (e) {}
+    if (disabled) return 'disabled';
+    try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+    try { el.click(); } catch (e) { return 'error'; }
+    return 'clicked';
+  }
   function statusAll() {
     const res = { found: false, inCall: false, participants: [], speakingIds: [], tracks: [], frames: 0, ctxState: null, ctxSampleRate: null, audioErrors: 0, lastError: null };
     const seen = new Set();
@@ -217,7 +538,7 @@ const PRELUDE: &str = r#"function(){
     }
     return out;
   }
-  return { docs, shown, firstVisible, findControl, infoControl, clickControl, hasControl, fillFirst, clickExactButton, allText, visibleText, statusAll, stopAll, dumpButtons };
+  return { docs, shown, firstVisible, findControl, infoControl, clickControl, hasControl, fillFirst, clickExactButton, allText, visibleText, visibleAnyText, findLike, hasLike, infoLike, clickLike, statusAll, stopAll, dumpButtons };
 }()"#;
 
 fn js_arr(items: &[&str]) -> String {
@@ -239,6 +560,15 @@ fn e_has(selectors: &[&str], labels: &[&str]) -> String {
 }
 fn e_text(needle: &str) -> String {
     format!("_h.visibleText({})", js_str(needle))
+}
+fn e_any_text(needles: &[&str]) -> String {
+    format!("_h.visibleAnyText({})", js_arr(needles))
+}
+fn e_click_like(selectors: &[&str], labels: &[&str]) -> String {
+    format!("_h.clickLike({}, {})", js_arr(selectors), js_arr(labels))
+}
+fn e_has_like(selectors: &[&str], labels: &[&str]) -> String {
+    format!("_h.hasLike({}, {})", js_arr(selectors), js_arr(labels))
 }
 
 fn truthy(v: &Value) -> bool {
@@ -315,17 +645,20 @@ pub fn validate_meeting_url(raw: &str, allow_local: bool) -> Result<String, Stri
     if u.scheme() != "http" && u.scheme() != "https" {
         return Err(format!("Неподдерживаемый протокол ссылки: {}", u.scheme()));
     }
-    let host = u.host_str().unwrap_or("");
-    let ok = ALLOWED_HOSTS.contains(&host) || (allow_local && LOCAL_HOSTS.contains(&host));
+    let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+    let ok = ALLOWED_HOSTS.contains(&host.as_str())
+        || TEAMS_HOSTS.contains(&host.as_str())
+        || (allow_local && is_local_host(&host));
     if !ok {
         return Err(format!(
-            "Неизвестный хост {host}; ожидается один из: {}",
-            ALLOWED_HOSTS.join(", ")
+            "Неизвестный хост {host}; ожидается ссылка Яндекс Телемоста или Microsoft Teams"
         ));
     }
     let room = room_from_url(raw);
     if room.is_empty() {
-        return Err(format!("Ссылка не похожа на ссылку встречи Телемоста (нет /j/<номер>): {raw}"));
+        return Err(format!(
+            "Ссылка не похожа на ссылку встречи Яндекс Телемоста (/j/<номер>) или Microsoft Teams (/l/meetup-join/…, /meet/<номер>): {raw}"
+        ));
     }
     Ok(u.to_string())
 }
@@ -334,11 +667,133 @@ pub fn room_from_url(raw: &str) -> String {
     let Ok(u) = url::Url::parse(raw.trim()) else {
         return String::new();
     };
+    match platform_from_url(raw) {
+        Platform::Telemost => telemost_room_from_url(&u),
+        Platform::Teams => teams_room_from_url(&u),
+    }
+}
+
+fn telemost_room_from_url(u: &url::Url) -> String {
     let path = u.path();
     let Some(rest) = path.strip_prefix("/j/") else {
         return String::new();
     };
     rest.chars().take_while(|c| c.is_ascii_digit()).collect()
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let hex = |b: u8| -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    };
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn alnum_key(input: &str, max_len: usize) -> String {
+    input
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(max_len)
+        .collect()
+}
+
+/// Идентификатор встречи Teams из ссылки (`/meet/<id>`, `/l/meetup-join/<thread>/<n>`, launcher).
+fn teams_room_from_url(u: &url::Url) -> String {
+    let path = u.path();
+    // Ссылка-лаунчер Teams: настоящая ссылка на встречу лежит в параметре url.
+    if path.starts_with("/dl/launcher/") {
+        for (k, v) in u.query_pairs() {
+            if k.eq_ignore_ascii_case("url") || k.eq_ignore_ascii_case("meetingUrl") {
+                let nested = room_from_url(&v);
+                if !nested.is_empty() {
+                    return nested;
+                }
+            }
+        }
+    }
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    for i in 0..segments.len() {
+        match segments[i].to_ascii_lowercase().as_str() {
+            "meet" => {
+                if let Some(seg) = segments.get(i + 1) {
+                    let key = alnum_key(&percent_decode(seg), 32);
+                    if !key.is_empty() {
+                        return key;
+                    }
+                }
+            }
+            "meetup-join" => {
+                if let Some(seg) = segments.get(i + 1) {
+                    let decoded = percent_decode(seg);
+                    let lower = decoded.to_ascii_lowercase();
+                    let core = match lower.find("meeting_") {
+                        Some(pos) => &decoded[pos + "meeting_".len()..],
+                        None => decoded.as_str(),
+                    };
+                    let core = core.split(['@', '?', '&', '#']).next().unwrap_or(core);
+                    let key = alnum_key(core, 24);
+                    if !key.is_empty() {
+                        return format!("teams_{key}");
+                    }
+                    let fallback = alnum_key(&decoded, 24);
+                    if !fallback.is_empty() {
+                        return format!("teams_{fallback}");
+                    }
+                }
+            }
+            "light-meetings" => {
+                for (k, v) in u.query_pairs() {
+                    let kl = k.to_ascii_lowercase();
+                    if kl == "id" || kl == "meetingid" || kl == "joinid" || kl == "url" {
+                        let key = alnum_key(&percent_decode(&v), 32);
+                        if !key.is_empty() {
+                            return key;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+/// Для Teams добавляем webjoin=true, чтобы ссылка гарантированно открывалась в браузере, а не в приложении.
+fn navigation_url(raw: &str, platform: Platform) -> String {
+    if platform != Platform::Teams {
+        return raw.to_string();
+    }
+    let Ok(mut u) = url::Url::parse(raw.trim()) else {
+        return raw.to_string();
+    };
+    let has_webjoin = u.query_pairs().any(|(k, _)| k.eq_ignore_ascii_case("webjoin"));
+    if !has_webjoin {
+        let mut pairs: Vec<(String, String)> = u
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        pairs.push(("webjoin".to_string(), "true".to_string()));
+        u.query_pairs_mut().clear().extend_pairs(pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    }
+    u.to_string()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -453,7 +908,7 @@ fn find_browser_with_hint(explicit: Option<&std::path::Path>) -> Result<PathBuf,
     find_browser(explicit)
 }
 
-fn setup_page(sess: &mut Session, url: &str, opts: &RunOptions) -> Result<(), String> {
+fn setup_page(sess: &mut Session, url: &str, opts: &RunOptions, platform: Platform) -> Result<(), String> {
     sess.cdp.call("Runtime.enable", json!({}), EVAL_TIMEOUT)?;
     sess.cdp.call("Page.enable", json!({}), EVAL_TIMEOUT)?;
     for name in ["__tmBotOnAudio", "__tmBotOnEvent"] {
@@ -466,6 +921,7 @@ fn setup_page(sess: &mut Session, url: &str, opts: &RunOptions) -> Result<(), St
         "pollMs": 250,
         "heartbeatMs": 5000,
         "debug": opts.debug,
+        "platform": platform.as_str(),
     });
     let init = format!(
         "window.__tmBotConfig = {cfg};\n{}",
@@ -476,7 +932,8 @@ fn setup_page(sess: &mut Session, url: &str, opts: &RunOptions) -> Result<(), St
         json!({"source": init}),
         EVAL_TIMEOUT,
     )?;
-    sess.cdp.call("Page.navigate", json!({"url": url}), EVAL_TIMEOUT)?;
+    let nav_url = navigation_url(url, platform);
+    sess.cdp.call("Page.navigate", json!({"url": nav_url}), EVAL_TIMEOUT)?;
     Ok(())
 }
 
@@ -593,21 +1050,26 @@ fn active_track_count(st: &Value) -> usize {
         .count()
 }
 
-fn detect_end_screen(sess: &mut Session) -> Option<&'static str> {
-    if let Some(href) = sess.try_eval("location.href").and_then(|v| v.as_str().map(|s| s.to_string())) {
-        if !href.contains("/j/") && href.contains("telemost.yandex") {
-            return Some("meeting_ended");
+fn detect_end_screen(sess: &mut Session, platform: Platform) -> Option<&'static str> {
+    if platform == Platform::Telemost {
+        if let Some(href) = sess.try_eval("location.href").and_then(|v| v.as_str().map(|s| s.to_string())) {
+            if !href.contains("/j/") && href.contains("telemost.yandex") {
+                return Some("meeting_ended");
+            }
         }
     }
-    for text in END_TEXTS {
-        if sess.try_eval(&e_text(text)).map(|v| truthy(&v)).unwrap_or(false) {
-            return Some("meeting_ended");
-        }
+    let texts: &[&str] = match platform {
+        Platform::Telemost => END_TEXTS,
+        Platform::Teams => END_TEXTS_TEAMS,
+    };
+    if eval_any_text(sess, texts).is_some() {
+        return Some("meeting_ended");
     }
-    if sess
-        .try_eval(&e_has(&[], END_BUTTON_LABELS))
-        .map(|v| truthy(&v))
-        .unwrap_or(false)
+    if platform == Platform::Telemost
+        && sess
+            .try_eval(&e_has(&[], END_BUTTON_LABELS))
+            .map(|v| truthy(&v))
+            .unwrap_or(false)
     {
         return Some("meeting_ended");
     }
@@ -748,8 +1210,293 @@ fn prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<()> {
     Ok(())
 }
 
+fn teams_prejoin_ready(sess: &mut Session) -> bool {
+    if eval_has_like(sess, TEAMS_NAME_SELECTORS, &[]) {
+        return true;
+    }
+    if eval_has_like(sess, TEAMS_JOIN_SELECTORS, &["Join now", "Присоединиться сейчас"]) {
+        return true;
+    }
+    if eval_has_like(sess, &[], TEAMS_MIC_ON_LABELS) || eval_has_like(sess, &[], TEAMS_MIC_OFF_LABELS) {
+        return true;
+    }
+    if eval_has_like(sess, &[], TEAMS_CAM_ON_LABELS) || eval_has_like(sess, &[], TEAMS_CAM_OFF_LABELS) {
+        return true;
+    }
+    false
+}
+
+fn teams_switch_off(
+    sess: &mut Session,
+    what: &str,
+    on_labels: &[&str],
+    off_labels: &[&str],
+    critical: bool,
+) -> StepResult<bool> {
+    let cap = if what == "камера" { "Камера" } else { "Микрофон" };
+    let gender = if what == "камера" { "а" } else { "" };
+    let deadline = Instant::now() + ms(MEDIA_READY_TIMEOUT_MS);
+    let mut ready = false;
+    while Instant::now() < deadline {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем".to_string(), "signal"));
+        }
+        sess.drain();
+        if eval_has_like(sess, &[], off_labels) {
+            log_msg(sess, &format!("{cap} уже выключен{gender}"));
+            return Ok(true);
+        }
+        if eval_has_like(sess, &[], on_labels) {
+            ready = true;
+            break;
+        }
+        sess.pump(ms(250));
+    }
+    if !ready {
+        log_msg(
+            sess,
+            &format!("Внимание: кнопка управления ({what}) в Microsoft Teams не найдена"),
+        );
+        if critical {
+            return Err((
+                "Не удалось выключить микрофон до входа в Microsoft Teams — не подключаемся, чтобы не отправлять в встречу лишний звук"
+                    .to_string(),
+                "join_failed",
+            ));
+        }
+        return Ok(false);
+    }
+    for _ in 0..3 {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем".to_string(), "signal"));
+        }
+        if eval_has_like(sess, &[], off_labels) {
+            log_msg(sess, &format!("{cap} выключен{gender}"));
+            return Ok(true);
+        }
+        let res = eval_click_like(sess, &[], on_labels);
+        if res == "clicked" {
+            sess.pump(ms(500));
+            if eval_has_like(sess, &[], off_labels) {
+                log_msg(sess, &format!("{cap} выключен{gender}"));
+                return Ok(true);
+            }
+        } else {
+            sess.pump(ms(400));
+        }
+    }
+    log_msg(
+        sess,
+        &format!("Внимание: не удалось подтвердить, что «{what}» выключен{gender} до входа"),
+    );
+    if critical {
+        return Err((
+            "Не удалось выключить микрофон до входа в Microsoft Teams — не подключаемся, чтобы не отправлять в встречу лишний звук"
+                .to_string(),
+            "join_failed",
+        ));
+    }
+    Ok(false)
+}
+
+fn teams_press_join(sess: &mut Session) -> StepResult<()> {
+    let deadline = Instant::now() + ms(8000);
+    let mut clicked = false;
+    while Instant::now() < deadline {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем".to_string(), "signal"));
+        }
+        sess.drain();
+        if eval_click_like(sess, &[], TEAMS_AV_MODAL_LABELS) == "clicked" {
+            log_msg(sess, "Нажато «Продолжить без звука и видео»");
+            sess.pump(ms(500));
+            continue;
+        }
+        match eval_click_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS).as_str() {
+            "clicked" => {
+                clicked = true;
+                break;
+            }
+            _ => sess.pump(ms(400)),
+        }
+    }
+    if !clicked {
+        if eval_has_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS) {
+            return Err((
+                "Кнопка подключения Microsoft Teams недоступна — проверьте имя бота (допустимы буквы, цифры, пробел и - ' . _ @)"
+                    .to_string(),
+                "join_failed",
+            ));
+        }
+        return Err((
+            "Не удалось нажать кнопку подключения Microsoft Teams".to_string(),
+            "join_failed",
+        ));
+    }
+    log_msg(sess, "Нажато «Присоединиться», ждём соединения…");
+    sess.pump(ms(600));
+
+    // После «Join now» Teams может показать окно «Продолжить без звука и видео?» — закрываем его
+    // и при необходимости нажимаем «Join now» ещё раз.
+    let mut rejoined = 0;
+    for _ in 0..12 {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем".to_string(), "signal"));
+        }
+        sess.drain();
+        if eval_click_like(sess, &[], TEAMS_AV_MODAL_LABELS) == "clicked" {
+            log_msg(sess, "Подтверждено «Продолжить без звука и видео»");
+            sess.pump(ms(500));
+            if rejoined < 3 && eval_has_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS) {
+                if eval_click_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS) == "clicked" {
+                    rejoined += 1;
+                    log_msg(sess, "Повторно нажато «Присоединиться»");
+                    sess.pump(ms(700));
+                }
+            }
+            continue;
+        }
+        if !eval_has_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS) {
+            break;
+        }
+        sess.pump(ms(500));
+    }
+    sess.pump(ms(1000));
+    Ok(())
+}
+
+/// Экран подключения Microsoft Teams: «Continue on this browser» → имя → камера/микрофон off →
+/// «Computer audio» → «Join now» (+ окно подтверждения без звука/видео).
+fn teams_prejoin_steps(sess: &mut Session, opts: &RunOptions) -> StepResult<()> {
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs_f64(opts.join_timeout_sec.max(1.0));
+    let mut found = false;
+    while Instant::now() < deadline {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем до подключения к встрече".to_string(), "signal"));
+        }
+        if let Some(host) = sess
+            .try_eval("location.hostname")
+            .and_then(|v| v.as_str().map(|s| s.to_string()))
+        {
+            if is_microsoft_login_host(&host) {
+                return Err((
+                    "Ссылка ведёт на страницу входа Microsoft Teams. Бот подключается гостем — \
+                     нужна ссылка на собрание, не требующая входа в аккаунт"
+                        .to_string(),
+                    "join_failed",
+                ));
+            }
+        }
+        if eval_click_like(sess, &[], TEAMS_AV_MODAL_LABELS) == "clicked" {
+            log_msg(sess, "Нажато «Продолжить без звука и видео»");
+            sess.pump(ms(500));
+            continue;
+        }
+        if eval_click_like(sess, TEAMS_COOKIE_SELECTORS, TEAMS_COOKIE_LABELS) == "clicked" {
+            log_msg(sess, "Приняты файлы cookie Microsoft");
+            sess.pump(ms(500));
+            continue;
+        }
+        if eval_click_like(sess, TEAMS_CONTINUE_SELECTORS, TEAMS_CONTINUE_LABELS) == "clicked" {
+            log_msg(sess, "Нажато «Продолжить в этом браузере»");
+            sess.pump(ms(1200));
+            continue;
+        }
+        if let Some(text) = eval_any_text(sess, TEAMS_JOIN_BLOCKERS) {
+            return Err((format!("Microsoft Teams сообщает: {text}"), "join_failed"));
+        }
+        if teams_prejoin_ready(sess) {
+            found = true;
+            break;
+        }
+        sess.pump(ms(400));
+    }
+    if !found {
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Err(("Остановлено пользователем до подключения к встрече".to_string(), "signal"));
+        }
+        if opts.debug {
+            dump_buttons(sess);
+        }
+        return Err((
+            format!(
+                "Экран подключения Microsoft Teams не найден за {} с — возможно, изменился интерфейс Teams, ссылка недоступна или требуется вход в аккаунт Microsoft",
+                opts.join_timeout_sec
+            ),
+            "join_failed",
+        ));
+    }
+    log_msg(sess, "Экран подключения Microsoft Teams найден");
+
+    let fill_expr = format!("_h.fillFirst({}, {})", js_arr(TEAMS_NAME_SELECTORS), js_str(&opts.name));
+    match sess.eval(&fill_expr) {
+        Ok(v) if truthy(&v) => log_msg(sess, &format!("Введено имя: {}", opts.name)),
+        Ok(_) => log_msg(sess, "Поле имени Teams не найдено (возможно, имя уже задано)"),
+        Err(e) => log_msg(sess, &format!("Не удалось ввести имя: {e}")),
+    }
+    let disallowed = teams_display_name_disallowed(&opts.name);
+    if !disallowed.is_empty() {
+        let chars: String = disallowed.iter().collect();
+        log_msg(
+            sess,
+            &format!(
+                "Внимание: в имени бота есть символы, которые Teams не принимает ({chars}); \
+                 допустимы буквы, цифры, пробел и - ' . _ @ — кнопка «Join now» может остаться неактивной"
+            ),
+        );
+    }
+    sess.pump(ms(300));
+
+    teams_switch_off(
+        sess,
+        "камера",
+        TEAMS_CAM_ON_LABELS,
+        TEAMS_CAM_OFF_LABELS,
+        false,
+    )?;
+    teams_switch_off(
+        sess,
+        "микрофон",
+        TEAMS_MIC_ON_LABELS,
+        TEAMS_MIC_OFF_LABELS,
+        true,
+    )?;
+
+    if eval_click_like(sess, &[], TEAMS_COMPUTER_AUDIO_LABELS) == "clicked" {
+        log_msg(sess, "Выбран источник звука «Computer audio»");
+        sess.pump(ms(300));
+    } else {
+        log_msg(sess, "Переключатель «Computer audio» не найден — используется звук по умолчанию");
+    }
+    if eval_click_like(sess, &[], TEAMS_SPEAKER_ON_LABELS) == "clicked" {
+        log_msg(sess, "Динамик включён (звук браузера заглушен флагом --mute-audio)");
+        sess.pump(ms(200));
+    }
+
+    teams_press_join(sess)?;
+    Ok(())
+}
+
+/// После входа в Teams убедиться, что микрофон выключен (на случай, если Teams включил его сам).
+fn teams_after_join_mute(sess: &mut Session) {
+    if eval_has_like(sess, &[], TEAMS_MIC_OFF_LABELS) {
+        return;
+    }
+    if eval_has_like(sess, &[], TEAMS_MIC_ON_LABELS) {
+        if eval_click_like(sess, &[], TEAMS_MIC_ON_LABELS) == "clicked" {
+            sess.pump(ms(400));
+            if eval_has_like(sess, &[], TEAMS_MIC_OFF_LABELS) {
+                log_msg(sess, "Микрофон выключен после входа в Microsoft Teams");
+            } else {
+                log_msg(sess, "Внимание: после входа не удалось подтвердить выключение микрофона");
+            }
+        }
+    }
+}
+
 /// Ждём подключения к звонку; Err — если не дождались (JoinError / WaitingRoomError).
-fn wait_connected(sess: &mut Session, opts: &RunOptions) -> StepResult<Value> {
+fn wait_connected(sess: &mut Session, opts: &RunOptions, platform: Platform) -> StepResult<Value> {
     let clicked_at = Instant::now();
     let deadline = clicked_at + Duration::from_secs_f64(opts.waiting_room_timeout_sec.max(1.0));
     let mut retried = false;
@@ -763,8 +1510,32 @@ fn wait_connected(sess: &mut Session, opts: &RunOptions) -> StepResult<Value> {
         if st_in_call(&st) || !st_tracks(&st).is_empty() {
             return Ok(st);
         }
+        if platform == Platform::Teams {
+            if let Some(text) = eval_any_text(sess, TEAMS_DENY_TEXTS) {
+                return Err((
+                    format!("Microsoft Teams отклонил вход в собрание: {text}"),
+                    "join_failed",
+                ));
+            }
+            if let Some(text) = eval_any_text(sess, TEAMS_JOIN_FAIL_TEXTS) {
+                return Err((
+                    format!("Microsoft Teams сообщает об ошибке подключения: {text}"),
+                    "join_failed",
+                ));
+            }
+        }
         if !retried && clicked_at.elapsed() > ms(6000) {
-            if sess.try_eval(&e_info(JOIN_SELECTORS, JOIN_LABELS)).map(|v| v.is_object()).unwrap_or(false) {
+            if platform == Platform::Teams {
+                if eval_has_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS) {
+                    retried = true;
+                    if eval_click_like(sess, &[], TEAMS_AV_MODAL_LABELS) == "clicked" {
+                        sess.pump(ms(400));
+                    }
+                    if eval_click_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS) == "clicked" {
+                        log_msg(sess, "Кнопка подключения всё ещё на экране — пробуем нажать ещё раз");
+                    }
+                }
+            } else if sess.try_eval(&e_info(JOIN_SELECTORS, JOIN_LABELS)).map(|v| v.is_object()).unwrap_or(false) {
                 retried = true;
                 let _ = sess.try_eval(&e_click(JOIN_SELECTORS, JOIN_LABELS));
                 log_msg(sess, "Кнопка подключения всё ещё на экране — пробуем нажать ещё раз");
@@ -781,13 +1552,20 @@ fn wait_connected(sess: &mut Session, opts: &RunOptions) -> StepResult<Value> {
     if opts.debug {
         dump_buttons(sess);
     }
-    let still_prejoin = sess
-        .try_eval(&e_info(JOIN_SELECTORS, JOIN_LABELS))
-        .map(|v| v.is_object())
-        .unwrap_or(false);
+    let still_prejoin = if platform == Platform::Teams {
+        eval_has_like(sess, TEAMS_JOIN_SELECTORS, TEAMS_JOIN_LABELS)
+    } else {
+        sess.try_eval(&e_info(JOIN_SELECTORS, JOIN_LABELS))
+            .map(|v| v.is_object())
+            .unwrap_or(false)
+    };
     if still_prejoin {
         return Err((
-            "Не удалось войти во встречу: кнопка подключения всё ещё на экране".to_string(),
+            if platform == Platform::Teams {
+                "Не удалось войти во встречу Microsoft Teams: кнопка подключения всё ещё на экране".to_string()
+            } else {
+                "Не удалось войти во встречу: кнопка подключения всё ещё на экране".to_string()
+            },
             "join_failed",
         ));
     }
@@ -811,7 +1589,13 @@ fn format_hms(total_sec: f64) -> String {
 }
 
 /// Наблюдение за встречей после подключения. Возвращает причину остановки.
-fn monitor(sess: &mut Session, opts: &RunOptions, join_epoch_ms: f64, first_status: &Value) -> &'static str {
+fn monitor(
+    sess: &mut Session,
+    opts: &RunOptions,
+    join_epoch_ms: f64,
+    first_status: &Value,
+    platform: Platform,
+) -> &'static str {
     let mut seen_in_call = st_in_call(first_status);
     let mut no_call_since: Option<f64> = None;
     const NO_CALL_GRACE_MS: f64 = 10_000.0;
@@ -850,7 +1634,7 @@ fn monitor(sess: &mut Session, opts: &RunOptions, join_epoch_ms: f64, first_stat
                     no_call_since = None;
                 }
 
-                if let Some(reason) = detect_end_screen(sess) {
+                if let Some(reason) = detect_end_screen(sess, platform) {
                     return reason;
                 }
 
@@ -945,10 +1729,21 @@ fn monitor(sess: &mut Session, opts: &RunOptions, join_epoch_ms: f64, first_stat
     }
 }
 
-fn run_in_session(sess: &mut Session, opts: &RunOptions, url: &str) -> StepResult<(&'static str, f64)> {
-    setup_page(sess, url, opts).map_err(|e| (format!("Не удалось открыть страницу: {e}"), "error"))?;
-    prejoin_steps(sess, opts)?;
-    let first_status = wait_connected(sess, opts)?;
+fn run_in_session(
+    sess: &mut Session,
+    opts: &RunOptions,
+    url: &str,
+    platform: Platform,
+) -> StepResult<(&'static str, f64)> {
+    setup_page(sess, url, opts, platform).map_err(|e| (format!("Не удалось открыть страницу: {e}"), "error"))?;
+    match platform {
+        Platform::Telemost => prejoin_steps(sess, opts)?,
+        Platform::Teams => teams_prejoin_steps(sess, opts)?,
+    }
+    let first_status = wait_connected(sess, opts, platform)?;
+    if platform == Platform::Teams {
+        teams_after_join_mute(sess);
+    }
     let join_epoch_ms = crate::recorder::now_ms();
     let ctx_info = first_status
         .get("ctxSampleRate")
@@ -968,7 +1763,7 @@ fn run_in_session(sess: &mut Session, opts: &RunOptions, url: &str) -> StepResul
             st_tracks(&first_status).len()
         ),
     );
-    let reason = monitor(sess, opts, join_epoch_ms, &first_status);
+    let reason = monitor(sess, opts, join_epoch_ms, &first_status, platform);
     log_msg(sess, &format!("Запись остановлена: {}", reason_label(reason)));
     Ok((reason, join_epoch_ms))
 }
@@ -996,6 +1791,7 @@ pub fn run_join(opts: &RunOptions, log: &mut dyn FnMut(&str)) -> Result<RunOutco
             })
         }
     };
+    let platform = platform_from_url(&url);
     let room = room_from_url(&url);
     let session_dir = session_dir_for(&opts.out_dir, &room);
     if let Err(e) = fs::create_dir_all(&session_dir) {
@@ -1021,6 +1817,7 @@ pub fn run_join(opts: &RunOptions, log: &mut dyn FnMut(&str)) -> Result<RunOutco
     let tz_offset_min = -(Local::now().offset().local_minus_utc() / 60);
     let mut meta = json!({
         "version": 1,
+        "platform": platform.as_str(),
         "url": url,
         "room": room,
         "botName": opts.name,
@@ -1094,14 +1891,14 @@ pub fn run_join(opts: &RunOptions, log: &mut dyn FnMut(&str)) -> Result<RunOutco
             });
         }
     };
-    log(&format!("Открываем {url}"));
+    log(&format!("Открываем {url} ({})", platform.display_name()));
 
     let mut sess = Session {
         cdp,
         recorder,
         log: &mut *log,
     };
-    let outcome = run_in_session(&mut sess, opts, &url);
+    let outcome = run_in_session(&mut sess, opts, &url, platform);
 
     // Останавливаем захват и дописываем хвост событий (последние аудиокадры).
     let _ = sess.try_eval("_h.stopAll()");
